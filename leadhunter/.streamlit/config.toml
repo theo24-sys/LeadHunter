@@ -1,14 +1,16 @@
 [theme]
-primaryColor = "#00d4ff"
-backgroundColor = "#0f0c29"
-secondaryBackgroundColor = "#1a1a2e"
-textColor = "#e2e8f0"
+base = "light"
+primaryColor = "#087C85"
+backgroundColor = "#D7E1E1"
+secondaryBackgroundColor = "#EAF0EF"
+textColor = "#20363A"
 font = "sans serif"
 
 [server]
 headless = true
 port = 8501
-enableCORS = false
+address = "127.0.0.1"
+enableCORS = true
 enableXsrfProtection = true
 
 [browser]

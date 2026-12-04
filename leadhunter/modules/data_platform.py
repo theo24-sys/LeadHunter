@@ -1,0 +1,464 @@
+"""
+Small, local data-engineering layer for LeadHunter.
+
+This module uses SQLite and standard-library tools to preserve raw imports,
+validate and normalize lead rows, deduplicate businesses, and track pipeline runs.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterator
+
+import pandas as pd
+
+
+REQUIRED_COLUMNS = ("business_name", "website", "category", "location")
+OPTIONAL_COLUMNS = ("phone", "email", "rating", "review_count", "address", "google_business_url")
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS import_runs (
+    id TEXT PRIMARY KEY,
+    source_name TEXT NOT NULL,
+    source_hash TEXT NOT NULL,
+    raw_path TEXT,
+    status TEXT NOT NULL,
+    rows_received INTEGER NOT NULL DEFAULT 0,
+    rows_accepted INTEGER NOT NULL DEFAULT 0,
+    rows_rejected INTEGER NOT NULL DEFAULT 0,
+    rows_duplicate INTEGER NOT NULL DEFAULT 0,
+    started_at TEXT NOT NULL,
+    completed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS businesses (
+    id TEXT PRIMARY KEY,
+    business_key TEXT NOT NULL UNIQUE,
+    normalized_name TEXT NOT NULL,
+    normalized_location TEXT NOT NULL,
+    normalized_category TEXT,
+    normalized_website TEXT,
+    normalized_phone TEXT,
+    normalized_email TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lead_records (
+    id TEXT PRIMARY KEY,
+    import_id TEXT NOT NULL,
+    business_id TEXT NOT NULL,
+    row_number INTEGER NOT NULL,
+    source_hash TEXT NOT NULL,
+    record_hash TEXT NOT NULL,
+    is_duplicate INTEGER NOT NULL DEFAULT 0,
+    raw_json TEXT NOT NULL,
+    phone TEXT,
+    email TEXT,
+    website TEXT,
+    rating REAL,
+    review_count INTEGER,
+    address TEXT,
+    google_business_url TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (import_id) REFERENCES import_runs(id),
+    FOREIGN KEY (business_id) REFERENCES businesses(id),
+    UNIQUE (source_hash, record_hash)
+);
+
+CREATE TABLE IF NOT EXISTS rejections (
+    id TEXT PRIMARY KEY,
+    import_id TEXT NOT NULL,
+    row_number INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    raw_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (import_id) REFERENCES import_runs(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_lead_records_business ON lead_records(business_id);
+CREATE INDEX IF NOT EXISTS idx_rejections_import ON rejections(import_id);
+"""
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def normalize_text(value: object) -> str:
+    if value is None or pd.isna(value):
+        return ""
+    return re.sub(r"\s+", " ", str(value).strip())
+
+
+def normalize_name(value: object) -> str:
+    return normalize_text(value).casefold()
+
+
+def normalize_category(value: object) -> str:
+    return normalize_text(value).casefold()
+
+
+def normalize_location(value: object) -> str:
+    return normalize_text(value).casefold()
+
+
+def normalize_url(value: object) -> str:
+    url = normalize_text(value)
+    if not url:
+        return ""
+    url = re.sub(r"^https?://", "", url, flags=re.I)
+    url = url.rstrip("/")
+    url = re.sub(r"^www\.", "", url, flags=re.I)
+    return url.casefold()
+
+
+def normalize_phone(value: object) -> str:
+    phone = normalize_text(value)
+    if not phone:
+        return ""
+    return re.sub(r"(?!^\+)\D", "", phone)
+
+
+def normalize_email(value: object) -> str:
+    return normalize_text(value).casefold()
+
+
+def normalize_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    df.columns = [
+        str(col).strip().lower().replace(" ", "_").replace("-", "_")
+        for col in df.columns
+    ]
+
+    missing = [column for column in REQUIRED_COLUMNS if column not in df.columns]
+    if missing:
+        raise ValueError(f"Missing required columns: {missing}.")
+
+    for column in OPTIONAL_COLUMNS:
+        if column not in df.columns:
+            df[column] = ""
+
+    df["business_name"] = df["business_name"].map(normalize_text)
+    df["category"] = df["category"].map(normalize_text)
+    df["location"] = df["location"].map(normalize_text)
+    df["website"] = df["website"].map(normalize_text)
+    df["phone"] = df["phone"].map(normalize_phone)
+    df["email"] = df["email"].map(normalize_email)
+    return df
+
+
+def validate_row(row: dict) -> list[str]:
+    reasons = []
+    if not normalize_name(row.get("business_name")):
+        reasons.append("missing_business_name")
+    if not normalize_location(row.get("location")):
+        reasons.append("missing_location")
+    if not normalize_category(row.get("category")):
+        reasons.append("missing_category")
+
+    website = normalize_text(row.get("website"))
+    if website:
+        lowered = website.casefold()
+        if not re.match(r"^(https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?:#].*)?$", lowered):
+            reasons.append("invalid_website")
+
+    email = normalize_text(row.get("email"))
+    if email and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        reasons.append("invalid_email")
+
+    phone = normalize_text(row.get("phone"))
+    if phone and len(re.sub(r"\D", "", phone)) < 7:
+        reasons.append("invalid_phone")
+
+    return reasons
+
+
+def business_key(row: dict) -> str:
+    name = normalize_name(row.get("business_name"))
+    location = normalize_location(row.get("location"))
+    website = normalize_url(row.get("website"))
+    if website:
+        identity = f"website|{website}"
+    else:
+        identity = f"name_location|{name}|{location}"
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
+def stable_record_hash(row: dict) -> str:
+    payload = {
+        "business_name": normalize_name(row.get("business_name")),
+        "category": normalize_category(row.get("category")),
+        "location": normalize_location(row.get("location")),
+        "website": normalize_url(row.get("website")),
+        "phone": normalize_phone(row.get("phone")),
+        "email": normalize_email(row.get("email")),
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def row_json(row: dict) -> str:
+    clean = {}
+    for key, value in row.items():
+        if value is None or (isinstance(value, float) and pd.isna(value)):
+            clean[key] = None
+        elif hasattr(value, "item"):
+            clean[key] = value.item()
+        else:
+            clean[key] = value
+    return json.dumps(clean, ensure_ascii=False, sort_keys=True)
+
+
+class DataPlatform:
+    def __init__(self, project_dir: Path):
+        self.project_dir = Path(project_dir)
+        self.data_dir = self.project_dir / "data"
+        self.raw_dir = self.data_dir / "raw"
+        self.processed_dir = self.data_dir / "processed"
+        self.exports_dir = self.data_dir / "exports"
+        self.db_path = self.data_dir / "leadhunter.sqlite3"
+        for directory in (self.data_dir, self.raw_dir, self.processed_dir, self.exports_dir):
+            directory.mkdir(parents=True, exist_ok=True)
+        self.init_db()
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        connection = sqlite3.connect(self.db_path)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
+    def init_db(self) -> None:
+        with self.connect() as connection:
+            connection.executescript(SCHEMA)
+
+    def import_file(self, file_path: str | Path) -> dict:
+        path = Path(file_path)
+        if not path.exists():
+            raise FileNotFoundError(path)
+        if path.suffix.lower() not in (".csv", ".xlsx", ".xls"):
+            raise ValueError("Unsupported file format. Use CSV or Excel.")
+
+        raw_bytes = path.read_bytes()
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        raw_path = self.raw_dir / f"{timestamp}_{uuid.uuid4().hex[:8]}_{path.name}"
+        raw_path.write_bytes(raw_bytes)
+
+        if path.suffix.lower() == ".csv":
+            df = pd.read_csv(path, encoding="utf-8-sig")
+        elif path.suffix.lower() in (".xlsx", ".xls"):
+            df = pd.read_excel(path)
+
+        source_hash = hashlib.sha256(raw_bytes).hexdigest()
+        return self._import_dataframe(df, path.name, source_hash, raw_path)
+
+    def import_dataframe(self, df: pd.DataFrame, source_name: str, raw_payload: str) -> dict:
+        """Persist a provider response unchanged, then process its normalized rows."""
+        raw_bytes = raw_payload.encode("utf-8")
+        source_hash = hashlib.sha256(raw_bytes).hexdigest()
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        raw_path = self.raw_dir / f"{timestamp}_{uuid.uuid4().hex[:8]}_discovery.json"
+        raw_path.write_bytes(raw_bytes)
+        return self._import_dataframe(df, source_name, source_hash, raw_path)
+
+    def _import_dataframe(
+        self,
+        df: pd.DataFrame,
+        source_name: str,
+        source_hash: str,
+        raw_path: Path,
+    ) -> dict:
+        df = normalize_dataframe(df)
+        run_id = str(uuid.uuid4())
+        report = {
+            "run_id": run_id,
+            "source_name": source_name,
+            "source_hash": source_hash,
+            "raw_path": str(raw_path),
+            "received": len(df),
+            "accepted": 0,
+            "rejected": 0,
+            "duplicates": 0,
+            "accepted_records": [],
+            "valid_records": [],
+        }
+        seen_record_hashes = set()
+
+        with self.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO import_runs (
+                    id, source_name, source_hash, raw_path, status, rows_received, started_at
+                ) VALUES (?, ?, ?, ?, 'running', ?, ?)
+                """,
+                (run_id, source_name, source_hash, str(raw_path), len(df), utc_now()),
+            )
+
+            for row_number, (_, series) in enumerate(df.iterrows(), start=2):
+                row = series.to_dict()
+                reasons = validate_row(row)
+                if reasons:
+                    report["rejected"] += 1
+                    connection.execute(
+                        """
+                        INSERT INTO rejections (id, import_id, row_number, reason, raw_json, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            str(uuid.uuid4()),
+                            run_id,
+                            row_number,
+                            ";".join(reasons),
+                            row_json(row),
+                            utc_now(),
+                        ),
+                    )
+                    continue
+
+                key = business_key(row)
+                record_hash = stable_record_hash(row)
+                if record_hash not in seen_record_hashes:
+                    report["valid_records"].append(row)
+                    seen_record_hashes.add(record_hash)
+                now = utc_now()
+                existing = connection.execute(
+                    "SELECT id FROM businesses WHERE business_key = ?", (key,)
+                ).fetchone()
+
+                if existing:
+                    business_id = existing["id"]
+                    connection.execute(
+                        """
+                        UPDATE businesses SET
+                            normalized_name = ?, normalized_location = ?, normalized_category = ?,
+                            normalized_website = ?, normalized_phone = ?, normalized_email = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            normalize_name(row["business_name"]),
+                            normalize_location(row["location"]),
+                            normalize_category(row["category"]),
+                            normalize_url(row["website"]),
+                            normalize_phone(row["phone"]),
+                            normalize_email(row["email"]),
+                            now,
+                            business_id,
+                        ),
+                    )
+                else:
+                    business_id = str(uuid.uuid4())
+                    connection.execute(
+                        """
+                        INSERT INTO businesses (
+                            id, business_key, normalized_name, normalized_location, normalized_category,
+                            normalized_website, normalized_phone, normalized_email, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            business_id,
+                            key,
+                            normalize_name(row["business_name"]),
+                            normalize_location(row["location"]),
+                            normalize_category(row["category"]),
+                            normalize_url(row["website"]),
+                            normalize_phone(row["phone"]),
+                            normalize_email(row["email"]),
+                            now,
+                            now,
+                        ),
+                    )
+
+                duplicate = connection.execute(
+                    "SELECT 1 FROM lead_records WHERE source_hash = ? AND record_hash = ?",
+                    (source_hash, record_hash),
+                ).fetchone()
+
+                if duplicate:
+                    report["duplicates"] += 1
+                    continue
+
+                report["accepted"] += 1
+                try:
+                    connection.execute(
+                        """
+                        INSERT INTO lead_records (
+                            id, import_id, business_id, row_number, source_hash, record_hash,
+                            is_duplicate, raw_json, phone, email, website, rating, review_count,
+                            address, google_business_url, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            str(uuid.uuid4()),
+                            run_id,
+                            business_id,
+                            row_number,
+                            source_hash,
+                            record_hash,
+                            row_json(row),
+                            normalize_phone(row["phone"]),
+                            normalize_email(row["email"]),
+                            normalize_url(row["website"]),
+                            row["rating"] if str(row["rating"]).strip() else None,
+                            row["review_count"] if str(row["review_count"]).strip() else None,
+                            normalize_text(row["address"]),
+                            normalize_text(row["google_business_url"]),
+                            now,
+                        ),
+                    )
+                except sqlite3.IntegrityError:
+                    report["accepted"] -= 1
+                    report["duplicates"] += 1
+                else:
+                    report["accepted_records"].append(row)
+
+            connection.execute(
+                """
+                UPDATE import_runs SET
+                    status = 'completed',
+                    rows_accepted = ?,
+                    rows_rejected = ?,
+                    rows_duplicate = ?,
+                    completed_at = ?
+                WHERE id = ?
+                """,
+                (
+                    report["accepted"],
+                    report["rejected"],
+                    report["duplicates"],
+                    utc_now(),
+                    run_id,
+                ),
+            )
+
+        return report
+
+    def get_import_report(self, run_id: str) -> dict:
+        with self.connect() as connection:
+            run = connection.execute(
+                "SELECT * FROM import_runs WHERE id = ?", (run_id,)
+            ).fetchone()
+            if not run:
+                raise KeyError(run_id)
+            rejections = connection.execute(
+                "SELECT row_number, reason, raw_json FROM rejections WHERE import_id = ? ORDER BY row_number",
+                (run_id,),
+            ).fetchall()
+
+        return {
+            "run": dict(run),
+            "rejections": [dict(rejection) for rejection in rejections],
+        }

@@ -18,7 +18,7 @@ from .config import (
     OUTREACH_TONE,
 )
 
-client = Groq(api_key=GROQ_API_KEY)
+client = Groq(api_key=GROQ_API_KEY or "missing-groq-api-key")
 
 # ── WhatsApp Message Prompt ──────────────────────────────────────────
 
@@ -140,7 +140,7 @@ def generate_outreach_messages(
     if analysis.get("no_social_media"):
         gaps.append("No social media links on the website — missing engagement opportunities.")
     if analysis.get("missing_vertical_features"):
-        gaps.append(f"Missing key features that {vertical}s in this market typically need.")
+        gaps.append(f"Missing key features that {VERTICAL}s in this market typically need.")
 
     gap_details = "\n".join(gaps) if gaps else "Limited data available on specific gaps."
     strengths = analysis.get("strengths", "Limited data available.")

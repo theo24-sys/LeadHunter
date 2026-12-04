@@ -4,10 +4,15 @@ and uses Groq (Llama 3.1 70B) to analyze for gaps.
 """
 
 import json
+import ipaddress
+import socket
 import time
 import traceback
 from typing import Optional
+from urllib.parse import urljoin, urlsplit
 
+import requests
+from bs4 import BeautifulSoup
 from groq import Groq
 
 from .config import (
@@ -19,113 +24,163 @@ from .config import (
 )
 
 # ── LLM Client ───────────────────────────────────────────────────────
-client = Groq(api_key=GROQ_API_KEY)
+client = Groq(api_key=GROQ_API_KEY or "missing-groq-api-key")
 
 
 # ── Website Fetching ─────────────────────────────────────────────────
 
+MAX_PAGE_BYTES = 1_000_000
+MAX_REDIRECTS = 3
+
+
+def _empty_fetch_result(error: str = "") -> dict:
+    return {
+        "success": False,
+        "title": "",
+        "meta_description": "",
+        "has_viewport_meta": False,
+        "html_snippet": "",
+        "has_form": False,
+        "has_booking_keywords": False,
+        "has_chat_keywords": False,
+        "has_social_links": False,
+        "has_ssl": False,
+        "external_links": [],
+        "error": error,
+    }
+
+
+def _validate_public_url(url: str) -> str:
+    try:
+        parsed = urlsplit(url)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid website URL.") from exc
+
+    if parsed.scheme.lower() not in ("http", "https") or not hostname:
+        raise ValueError("Website URL must use HTTP or HTTPS.")
+    if parsed.username or parsed.password:
+        raise ValueError("Website URLs containing credentials are not allowed.")
+
+    try:
+        addresses = [ipaddress.ip_address(hostname)]
+    except ValueError:
+        try:
+            resolved = socket.getaddrinfo(
+                hostname,
+                port or (443 if parsed.scheme.lower() == "https" else 80),
+                type=socket.SOCK_STREAM,
+            )
+        except OSError as exc:
+            raise ValueError("Website host could not be resolved.") from exc
+        addresses = [ipaddress.ip_address(item[4][0].split("%", 1)[0]) for item in resolved]
+
+    if not addresses or any(not address.is_global for address in addresses):
+        raise ValueError("Website must resolve only to public IP addresses.")
+    return url
+
+
+def _read_limited_body(response) -> str:
+    chunks = []
+    total_bytes = 0
+    for chunk in response.iter_content(chunk_size=8192):
+        if not chunk:
+            continue
+        remaining = MAX_PAGE_BYTES - total_bytes
+        chunks.append(chunk[:remaining])
+        total_bytes += min(len(chunk), remaining)
+        if total_bytes >= MAX_PAGE_BYTES:
+            break
+    return b"".join(chunks).decode(response.encoding or "utf-8", errors="replace")
+
+
 def fetch_website_content(url: str) -> dict:
     """
-    Fetch a website and extract key info using Playwright.
-    Returns a dict with html snippet, meta info, and fetch status.
+    Fetch a public website with bounded HTTP requests and extract basic signals.
     """
+    if not url or not url.strip():
+        return _empty_fetch_result("No URL provided")
+
+    candidate = url.strip()
     try:
-        from playwright.sync_api import sync_playwright
+        if not urlsplit(candidate).scheme:
+            candidate = "https://" + candidate
+    except ValueError as exc:
+        return _empty_fetch_result(str(exc)[:200])
 
-        result = {
-            "success": False,
-            "title": "",
-            "meta_description": "",
-            "has_viewport_meta": False,
-            "html_snippet": "",
-            "has_form": False,
-            "has_booking_keywords": False,
-            "has_chat_keywords": False,
-            "has_social_links": False,
-            "has_ssl": False,
-            "external_links": [],
-            "error": "",
-        }
-
-        if not url or url.strip() == "":
-            result["error"] = "No URL provided"
-            return result
-
-        # Normalize URL
-        if not url.startswith("http"):
-            url = "https://" + url
-
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
-            context = browser.new_context(
-                viewport={"width": 1280, "height": 800},
-                user_agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    session = requests.Session()
+    session.trust_env = False
+    response = None
+    try:
+        for redirect_count in range(MAX_REDIRECTS + 1):
+            candidate = _validate_public_url(candidate)
+            response = session.get(
+                candidate,
+                headers={"User-Agent": "LeadHunter/0.1 (public business website checks)"},
+                timeout=(5, 10),
+                allow_redirects=False,
+                stream=True,
             )
-            page = context.new_page()
+            if response.status_code in (301, 302, 303, 307, 308):
+                location = response.headers.get("Location")
+                response.close()
+                response = None
+                if not location or redirect_count == MAX_REDIRECTS:
+                    return _empty_fetch_result("Website redirected too many times or without a target.")
+                candidate = urljoin(candidate, location)
+                continue
 
-            try:
-                page.goto(url, timeout=15000, wait_until="domcontentloaded")
-                result["success"] = True
-                result["title"] = page.title() or ""
-                result["has_ssl"] = url.startswith("https")
+            response.raise_for_status()
+            content_type = response.headers.get("Content-Type", "").lower()
+            if content_type and "html" not in content_type:
+                return _empty_fetch_result("Website response is not HTML.")
 
-                # Extract meta description
-                meta_desc = page.query_selector("meta[name='description']")
-                if meta_desc:
-                    result["meta_description"] = meta_desc.get_attribute("content") or ""
+            html = _read_limited_body(response)
+            final_url = response.url or candidate
+            soup = BeautifulSoup(html, "html.parser")
+            body = soup.body or soup
+            body_text = body.get_text(" ", strip=True)
+            text_lower = body_text.lower()
+            links = [
+                anchor.get("href", "")
+                for anchor in soup.select("a[href]")
+                if anchor.get("href")
+            ][:30]
+            social_sites = ("facebook.com", "twitter.com", "instagram.com", "linkedin.com", "tiktok.com")
+            booking_keywords = ("book", "appointment", "reservation", "calendly", "booking", "schedule")
+            chat_keywords = (
+                "live chat", "chatbot", "tawk", "intercom", "drift", "zendesk",
+                "crisp", "chat with us", "whatsapp",
+            )
 
-                # Check viewport meta
-                viewport = page.query_selector("meta[name='viewport']")
-                result["has_viewport_meta"] = viewport is not None
+            result = _empty_fetch_result()
+            result.update({
+                "success": True,
+                "title": soup.title.get_text(strip=True) if soup.title else "",
+                "meta_description": (
+                    (soup.find("meta", attrs={"name": "description"}) or {}).get("content", "")
+                ),
+                "has_viewport_meta": soup.find("meta", attrs={"name": "viewport"}) is not None,
+                "html_snippet": body_text[:3000],
+                "has_form": soup.find("form") is not None,
+                "has_booking_keywords": any(word in text_lower for word in booking_keywords),
+                "has_chat_keywords": any(word in text_lower for word in chat_keywords),
+                "has_social_links": any(
+                    site in href.lower() for href in links for site in social_sites
+                ),
+                "has_ssl": urlsplit(final_url).scheme.lower() == "https",
+                "external_links": links,
+            })
+            return result
+    except (ValueError, requests.RequestException) as exc:
+        return _empty_fetch_result(str(exc)[:200])
+    finally:
+        if response is not None:
+            response.close()
+        session.close()
 
-                # Check for forms (contact, booking)
-                forms = page.query_selector_all("form")
-                result["has_form"] = len(forms) > 0
-
-                # Get a text snippet for analysis (first 3000 chars)
-                body_text = page.inner_text("body") if page.query_selector("body") else ""
-                result["html_snippet"] = body_text[:3000]
-
-                # Check for booking/appointment keywords
-                booking_keywords = ["book", "appointment", "reservation", "calendly", "booking", "schedule"]
-                text_lower = body_text.lower()
-                result["has_booking_keywords"] = any(kw in text_lower for kw in booking_keywords)
-
-                # Check for chat/chatbot keywords
-                chat_keywords = ["live chat", "chatbot", "tawk", "intercom", "drift", "zendesk", "crisp", "chat with us", "whatsapp"]
-                result["has_chat_keywords"] = any(kw in text_lower for kw in chat_keywords)
-
-                # Check for social media links
-                social_keywords = ["facebook.com", "twitter.com", "instagram.com", "linkedin.com", "tiktok.com"]
-                all_links = page.query_selector_all("a[href]")
-                for link in all_links:
-                    href = link.get_attribute("href") or ""
-                    if any(sk in href.lower() for sk in social_keywords):
-                        result["has_social_links"] = True
-                        break
-
-            except Exception as e:
-                result["error"] = str(e)[:200]
-
-            finally:
-                browser.close()
-
-        return result
-
-    except Exception as e:
-        return {
-            "success": False,
-            "error": str(e)[:200],
-            "title": "",
-            "meta_description": "",
-            "has_viewport_meta": False,
-            "html_snippet": "",
-            "has_form": False,
-            "has_booking_keywords": False,
-            "has_chat_keywords": False,
-            "has_social_links": False,
-            "has_ssl": False,
-        }
+    return _empty_fetch_result("Website could not be fetched.")
 
 
 # ── AI Analysis ──────────────────────────────────────────────────────

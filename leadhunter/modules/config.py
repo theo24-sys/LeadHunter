@@ -14,6 +14,9 @@ load_dotenv(_env_path)
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.1-70b-versatile")
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+OSM_CONTACT_EMAIL = os.getenv("OSM_CONTACT_EMAIL", "")
+NOMINATIM_URL = os.getenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org/search")
+OVERPASS_URL = os.getenv("OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 
 # ── Your Business Info (used in outreach messages) ───────────────────
 YOUR_SERVICES = os.getenv("YOUR_SERVICES", "Website Redesign,AI Chatbot,Online Booking")

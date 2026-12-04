@@ -6,6 +6,7 @@ __pycache__/
 *.pyc
 
 # Data files
+data/
 data/*.xlsx
 data/*.csv
 data/leads_export_*

@@ -17,12 +17,18 @@ from modules.config import (
     YOUR_SERVICES,
     VERTICAL,
     OUTREACH_TONE,
+    OSM_CONTACT_EMAIL,
+    NOMINATIM_URL,
+    OVERPASS_URL,
 )
 from modules.lead_finder import load_leads_from_file, create_sample_leads, save_leads
 from modules.website_analyzer import analyze_all_leads
 from modules.scoring import score_all_leads
 from modules.outreach import generate_outreach_for_all
 from modules.exporter import export_to_excel, export_to_csv
+from modules.data_platform import DataPlatform
+from modules.osm_discovery import CATEGORY_TAGS, OSMDiscoveryClient, OSMDiscoveryError
+
 
 # ── Page Config ──────────────────────────────────────────────────────
 st.set_page_config(
@@ -32,174 +38,393 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+
+@st.cache_data(ttl=24 * 60 * 60, max_entries=64)
+def search_osm_cached(
+    category,
+    location,
+    radius_km,
+    result_limit,
+    contact_email,
+    nominatim_url,
+    overpass_url,
+):
+    client = OSMDiscoveryClient(
+        contact_email=contact_email,
+        nominatim_url=nominatim_url,
+        overpass_url=overpass_url,
+    )
+    return client.search_businesses(category, location, radius_km, result_limit)
+
+
 # ── Custom CSS ───────────────────────────────────────────────────────
 st.markdown("""
 <style>
-    /* Main styling */
-    .main {
-        background: linear-gradient(135deg, #0f0c29, #302b63, #24243e);
-        min-height: 100vh;
+    :root {
+        --ink: #20363a;
+        --muted: #52696e;
+        --brand: #087c85;
+        --brand-button: #087d86;
+        --brand-button-hover: #06666e;
+        --accent: #d99b55;
+        --line: #bccdce;
+        --surface: #eaf0ef;
+        --surface-raised: #e3ebeb;
+        --canvas: #d7e1e1;
     }
 
-    /* Fix for dark background compatibility */
     .stApp {
-        background: #0f0c29;
+        background:
+            radial-gradient(ellipse at 82% 0%, rgba(48, 156, 162, 0.13), transparent 34rem),
+            var(--canvas);
+        color: var(--ink);
     }
 
-    /* Sidebar */
-    .css-1d391kg, [data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #1a1a2e 0%, #16213e 100%);
+    .block-container {
+        max-width: 1440px;
+        padding-top: 1.7rem;
+        padding-bottom: 3rem;
     }
 
-    /* Header styling */
+    [data-testid="stHeader"] {
+        background: rgba(215, 225, 225, 0.92);
+    }
+
+    [data-testid="stSidebar"] {
+        background: #cbd8d8;
+        border-right: 1px solid var(--line);
+    }
+
+    [data-testid="stSidebar"] > div:first-child {
+        background: #cbd8d8;
+    }
+
     .dashboard-header {
-        text-align: center;
-        padding: 2rem 0;
-        margin-bottom: 1rem;
+        animation: rise-in 420ms ease-out both;
+        background:
+            radial-gradient(circle at 86% 32%, rgba(156, 232, 224, 0.24), transparent 13rem),
+            linear-gradient(115deg, #344d52 0%, #28686e 60%, #278d91 100%);
+        border: 1px solid rgba(190, 239, 234, 0.3);
+        border-radius: 20px;
+        box-shadow: 0 14px 32px rgba(35, 72, 76, 0.18);
+        margin: 0 0 1.5rem;
+        overflow: hidden;
+        padding: 1.8rem 2.2rem;
+        position: relative;
     }
 
-    .dashboard-header h1 {
-        color: #00d4ff;
-        font-size: 2.5rem;
+    .dashboard-header::after {
+        border: 1px solid rgba(210, 245, 241, 0.18);
+        border-radius: 50%;
+        box-shadow:
+            0 0 0 24px rgba(210, 245, 241, 0.06),
+            0 0 0 50px rgba(210, 245, 241, 0.04);
+        content: "";
+        height: 150px;
+        pointer-events: none;
+        position: absolute;
+        right: 7%;
+        top: -60px;
+        width: 150px;
+    }
+
+    .brand-lockup {
+        align-items: center;
+        display: flex;
+        gap: 1rem;
+        position: relative;
+        z-index: 1;
+    }
+
+    .brand-mark {
+        animation: mark-arrive 650ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+        background: linear-gradient(145deg, #32a6a4, #176b73);
+        border: 1px solid rgba(213, 250, 245, 0.58);
+        border-radius: 16px;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 7px 18px rgba(22, 57, 59, 0.2);
+        flex: 0 0 56px;
+        height: 56px;
+        position: relative;
+        width: 56px;
+    }
+
+    .brand-mark::before {
+        border: 2px solid #d5f5f0;
+        border-radius: 50%;
+        content: "";
+        height: 25px;
+        left: 10px;
+        position: absolute;
+        top: 9px;
+        width: 25px;
+    }
+
+    .brand-mark::after {
+        background: #d5f5f0;
+        border-radius: 3px;
+        content: "";
+        height: 3px;
+        left: 33px;
+        position: absolute;
+        top: 34px;
+        transform: rotate(45deg);
+        transform-origin: left center;
+        width: 13px;
+    }
+
+    .brand-mark-dot {
+        animation: dot-glow 2.8s ease-in-out infinite;
+        background: var(--accent);
+        border: 2px solid #247579;
+        border-radius: 50%;
+        height: 11px;
+        left: 19px;
+        position: absolute;
+        top: 16px;
+        width: 11px;
+    }
+
+    .brand-copy h1 {
+        color: #f2f7f3;
+        font-size: clamp(2rem, 4vw, 2.65rem);
+        font-weight: 750;
+        letter-spacing: -0.045em;
+        line-height: 1.05;
+        margin: 0 0 0.4rem;
+    }
+
+    .brand-copy p {
+        color: #e1efed;
+        font-size: 1rem;
+        margin: 0;
+    }
+
+    .hero-kicker {
+        color: #c7e9e6;
+        font-size: 0.68rem;
         font-weight: 700;
-        margin-bottom: 0.5rem;
+        letter-spacing: 0.16em;
+        margin: 1.35rem 0 0;
+        position: relative;
+        text-transform: uppercase;
+        z-index: 1;
     }
 
-    .dashboard-header p {
-        color: #a0aec0;
-        font-size: 1.1rem;
-    }
-
-    /* Metric cards */
     .metric-card {
-        background: rgba(26, 26, 46, 0.9);
-        border: 1px solid rgba(0, 212, 255, 0.2);
-        border-radius: 12px;
-        padding: 1.5rem;
+        animation: rise-in 480ms ease-out both;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        box-shadow: 0 5px 16px rgba(38, 70, 72, 0.08);
+        min-height: 116px;
+        padding: 1.2rem 1rem;
         text-align: center;
-        transition: all 0.3s ease;
+        transition: transform 160ms ease, box-shadow 160ms ease;
     }
 
     .metric-card:hover {
-        border-color: rgba(0, 212, 255, 0.5);
+        border-color: #81b8b8;
+        box-shadow: 0 10px 24px rgba(38, 70, 72, 0.15);
         transform: translateY(-2px);
     }
 
     .metric-card .label {
-        color: #a0aec0;
-        font-size: 0.85rem;
+        color: var(--muted);
+        font-size: 0.78rem;
+        font-weight: 600;
         text-transform: uppercase;
-        letter-spacing: 1px;
-        margin-bottom: 0.5rem;
+        letter-spacing: 0.06em;
+        margin-bottom: 0.65rem;
     }
 
     .metric-card .value {
-        color: #00d4ff;
-        font-size: 2rem;
+        color: var(--brand);
+        font-size: 2.1rem;
         font-weight: 700;
+        letter-spacing: -0.04em;
     }
 
-    /* Score badges */
     .score-hot {
-        background: linear-gradient(135deg, #ff4757, #ff6b81);
-        color: white;
+        background: #f4e3df;
+        color: #9c473b;
         padding: 4px 12px;
         border-radius: 20px;
-        font-weight: bold;
+        font-weight: 700;
         font-size: 0.85rem;
     }
 
     .score-warm {
-        background: linear-gradient(135deg, #ffa502, #ffbe76);
-        color: white;
+        background: #f5ebd9;
+        color: #835b1d;
         padding: 4px 12px;
         border-radius: 20px;
-        font-weight: bold;
+        font-weight: 700;
         font-size: 0.85rem;
     }
 
     .score-lukewarm {
-        background: linear-gradient(135deg, #7bed9f, #2ed573);
-        color: white;
+        background: #dcece5;
+        color: #246653;
         padding: 4px 12px;
         border-radius: 20px;
-        font-weight: bold;
+        font-weight: 700;
         font-size: 0.85rem;
     }
 
     .score-cold {
-        background: linear-gradient(135deg, #70a1ff, #5352ed);
-        color: white;
+        background: #e1e8e8;
+        color: #52676a;
         padding: 4px 12px;
         border-radius: 20px;
-        font-weight: bold;
+        font-weight: 700;
         font-size: 0.85rem;
     }
 
-    /* Buttons */
     .stButton > button {
-        background: linear-gradient(135deg, #00d4ff, #0099cc);
-        color: white;
-        border: none;
-        border-radius: 8px;
-        padding: 0.75rem 2rem;
+        background: var(--brand-button);
+        border: 1px solid var(--brand-button);
+        border-radius: 10px;
+        color: #ffffff;
         font-weight: 600;
-        transition: all 0.3s ease;
+        min-height: 2.65rem;
+        transition: background 150ms ease, box-shadow 150ms ease, transform 150ms ease;
     }
 
     .stButton > button:hover {
-        background: linear-gradient(135deg, #0099cc, #006699);
+        background: var(--brand-button-hover);
+        border-color: var(--brand-button-hover);
+        color: #ffffff;
         transform: translateY(-1px);
-        box-shadow: 0 4px 15px rgba(0, 212, 255, 0.3);
+        box-shadow: 0 5px 16px rgba(52, 123, 81, 0.28);
     }
 
-    /* Dataframe styling */
-    .dataframe {
-        background: rgba(26, 26, 46, 0.8) !important;
+    .stButton > button:focus-visible {
+        box-shadow: 0 0 0 3px rgba(8, 125, 134, 0.28);
+        outline: none;
+    }
+
+    .section-title {
+        color: var(--ink);
+        font-size: 1.35rem;
+        font-weight: 600;
+        margin: 1.75rem 0 1rem;
+        padding-bottom: 0.7rem;
+        border-bottom: 1px solid var(--line);
+    }
+
+    .stProgress > div > div {
+        background: linear-gradient(90deg, #087d86, #63c9c3);
+    }
+
+    .stTabs [data-baseweb="tab-list"] {
+        background: rgba(201, 216, 216, 0.7);
+        border-bottom: 1px solid var(--line);
+        gap: 0.35rem;
+        padding: 0.3rem 0.35rem 0;
+    }
+
+    .stTabs [data-baseweb="tab"] {
+        background: transparent;
+        border-radius: 10px 10px 0 0;
+        color: var(--muted);
+        font-weight: 600;
+        padding: 0.75rem 1rem;
+    }
+
+    .stTabs [aria-selected="true"] {
+        background: #c5e1e0;
+        color: #155e63;
+    }
+
+    .config-warning {
+        background: #f5eddf;
+        border: 1px solid #e6d3ae;
+        border-radius: 12px;
+        padding: 1rem;
+        margin-bottom: 1rem;
+    }
+
+    [data-testid="stDataFrame"],
+    [data-testid="stTable"],
+    [data-testid="stExpander"] {
+        border: 1px solid var(--line);
         border-radius: 12px;
         overflow: hidden;
     }
 
-    /* Section headers */
-    .section-title {
-        color: #00d4ff;
-        font-size: 1.5rem;
-        font-weight: 600;
-        margin: 2rem 0 1rem 0;
-        padding-bottom: 0.5rem;
-        border-bottom: 2px solid rgba(0, 212, 255, 0.3);
+    [data-testid="stAlert"] {
+        background: var(--surface-raised);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        color: var(--ink);
     }
 
-    /* Progress bar styling */
-    .stProgress > div > div {
-        background: linear-gradient(90deg, #00d4ff, #0099cc);
+    [data-testid="stTextInput"] input,
+    [data-testid="stNumberInput"] input,
+    [data-testid="stTextArea"] textarea {
+        background: var(--surface);
+        border-color: var(--line);
+        border-radius: 9px;
+        color: var(--ink);
     }
 
-    /* Tabs */
-    .stTabs [data-baseweb="tab-list"] {
-        gap: 8px;
+    [data-testid="stExpander"] {
+        background: var(--surface);
     }
 
-    .stTabs [data-baseweb="tab"] {
-        background: rgba(26, 26, 46, 0.8);
-        border-radius: 8px 8px 0 0;
-        padding: 0.75rem 1.5rem;
-        color: #a0aec0;
+    @keyframes rise-in {
+        from {
+            opacity: 0;
+            transform: translateY(9px);
+        }
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
     }
 
-    .stTabs [aria-selected="true"] {
-        background: rgba(0, 212, 255, 0.1);
-        color: #00d4ff;
-        border-bottom: 2px solid #00d4ff;
+    @keyframes mark-arrive {
+        from { opacity: 0; transform: scale(0.82) rotate(-8deg); }
+        to { opacity: 1; transform: scale(1) rotate(0); }
     }
 
-    /* Config warning */
-    .config-warning {
-        background: rgba(255, 165, 2, 0.1);
-        border: 1px solid rgba(255, 165, 2, 0.4);
-        border-radius: 8px;
-        padding: 1rem;
-        margin-bottom: 1rem;
+    @keyframes dot-glow {
+        0%, 100% { box-shadow: 0 0 0 3px rgba(217, 155, 85, 0.14); }
+        50% { box-shadow: 0 0 0 6px rgba(217, 155, 85, 0.3); }
+    }
+
+    @media (max-width: 640px) {
+        .block-container {
+            padding-left: 1rem;
+            padding-right: 1rem;
+        }
+
+        .dashboard-header {
+            padding: 1.35rem;
+        }
+
+        .brand-lockup {
+            align-items: flex-start;
+            gap: 0.8rem;
+        }
+
+        .brand-copy p {
+            font-size: 0.9rem;
+        }
+
+        .hero-kicker {
+            font-size: 0.62rem;
+            letter-spacing: 0.1em;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+            scroll-behavior: auto !important;
+            animation-duration: 0.01ms !important;
+            animation-iteration-count: 1 !important;
+            transition-duration: 0.01ms !important;
+        }
     }
 </style>
 """, unsafe_allow_html=True)
@@ -223,8 +448,14 @@ if "current_step" not in st.session_state:
 # ── Header ───────────────────────────────────────────────────────────
 st.markdown("""
 <div class="dashboard-header">
-    <h1>🎯 LeadHunter</h1>
-    <p>Find local businesses. Analyze gaps. Score opportunities. Generate outreach.</p>
+    <div class="brand-lockup">
+        <div class="brand-mark" aria-hidden="true"><span class="brand-mark-dot"></span></div>
+        <div class="brand-copy">
+            <h1>LeadHunter</h1>
+            <p>Find promising businesses. Spot opportunities. Build better outreach.</p>
+        </div>
+    </div>
+    <div class="hero-kicker">Local business intelligence · Discovery to outreach</div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -284,7 +515,89 @@ with st.sidebar:
 if st.session_state.current_step == 1:
     st.markdown('<div class="section-title">📥 Step 1: Load Your Leads</div>', unsafe_allow_html=True)
 
-    tab_upload, tab_sample, tab_manual = st.tabs(["📁 Upload CSV/Excel", "🧪 Use Sample Data", "✍️ Add Manually"])
+    tab_search, tab_upload, tab_sample, tab_manual = st.tabs([
+        "🔎 Search online",
+        "📁 Upload CSV/Excel",
+        "🧪 Use Sample Data",
+        "✍️ Add Manually",
+    ])
+
+    with tab_search:
+        st.markdown(
+            "Find businesses using OpenStreetMap data via Overpass. Coverage varies by "
+            "location and category. Results include their source and retrieval date. "
+            "Please use searches responsibly; public servers may be busy."
+        )
+        st.caption(
+            "Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), "
+            "available under the Open Database License (ODbL)."
+        )
+
+        with st.form("osm_search"):
+            search_col1, search_col2 = st.columns(2)
+            with search_col1:
+                search_category = st.selectbox(
+                    "Business category",
+                    options=list(CATEGORY_TAGS),
+                    format_func=lambda value: value.title(),
+                )
+            with search_col2:
+                search_location = st.text_input(
+                    "Town or area",
+                    placeholder="e.g., Nairobi, Kenya",
+                    help="Include the region or country when a place name may be ambiguous.",
+                )
+            radius_km = st.slider("Search radius (km)", min_value=1, max_value=10, value=5)
+            result_limit = st.number_input(
+                "Maximum businesses to load",
+                min_value=1,
+                max_value=50,
+                value=25,
+                help="The app keeps at most this many results from the local search.",
+            )
+            search_submitted = st.form_submit_button(
+                "🔎 Search OpenStreetMap",
+                type="primary",
+            )
+
+        if search_submitted:
+            try:
+                with st.spinner("Geocoding the place and querying Overpass..."):
+                    discovered_df, raw_response, resolved_location = search_osm_cached(
+                        search_category,
+                        search_location,
+                        int(radius_km),
+                        int(result_limit),
+                        OSM_CONTACT_EMAIL,
+                        NOMINATIM_URL,
+                        OVERPASS_URL,
+                    )
+                    platform = DataPlatform(Path(__file__).parent)
+                    import_report = platform.import_dataframe(
+                        discovered_df,
+                        source_name=f"openstreetmap_overpass: {search_category}, {resolved_location}",
+                        raw_payload=raw_response,
+                    )
+
+                st.session_state.leads_df = pd.DataFrame(import_report["valid_records"])
+                st.session_state.analyzed_leads = []
+                st.session_state.scored_leads = []
+                st.session_state.outreach_generated = False
+
+                report_col1, report_col2, report_col3, report_col4 = st.columns(4)
+                report_col1.metric("Rows received", import_report["received"])
+                report_col2.metric("Accepted", import_report["accepted"])
+                report_col3.metric("Rejected", import_report["rejected"])
+                report_col4.metric("Duplicates", import_report["duplicates"])
+                if st.session_state.leads_df.empty:
+                    st.info("No named businesses were found for this category and radius.")
+                else:
+                    st.success(
+                        f"Loaded {len(st.session_state.leads_df)} businesses near {resolved_location}."
+                    )
+                    st.dataframe(st.session_state.leads_df, use_container_width=True)
+            except (OSMDiscoveryError, ValueError, OSError) as e:
+                st.error(f"Online search failed: {e}")
 
     with tab_upload:
         st.markdown("Upload a CSV or Excel file with your leads. Required columns: **business_name**, **website**, **category**, **location**")
@@ -297,10 +610,24 @@ if st.session_state.current_step == 1:
         if uploaded_file is not None:
             try:
                 # Save uploaded file temporarily
-                temp_path = Path("data") / uploaded_file.name
+                platform = DataPlatform(Path(__file__).parent)
+                temp_path = platform.data_dir / uploaded_file.name
                 temp_path.write_bytes(uploaded_file.read())
+                import_report = platform.import_file(temp_path)
                 st.session_state.leads_df = load_leads_from_file(str(temp_path))
                 st.success(f"Loaded {len(st.session_state.leads_df)} leads successfully!")
+                report_col1, report_col2, report_col3, report_col4 = st.columns(4)
+                report_col1.metric("Rows received", import_report["received"])
+                report_col2.metric("Accepted", import_report["accepted"])
+                report_col3.metric("Rejected", import_report["rejected"])
+                report_col4.metric("Duplicates", import_report["duplicates"])
+                if import_report["rejected"]:
+                    rejection_details = platform.get_import_report(import_report["run_id"])
+                    with st.expander("View rejected rows"):
+                        st.dataframe(
+                            pd.DataFrame(rejection_details["rejections"]),
+                            use_container_width=True,
+                        )
                 st.dataframe(st.session_state.leads_df.head(10), use_container_width=True)
             except Exception as e:
                 st.error(f"Error loading file: {str(e)}")
@@ -368,7 +695,7 @@ elif st.session_state.current_step == 2:
             st.rerun()
     else:
         st.markdown(f"Ready to analyze **{len(st.session_state.leads_df)}** leads. The system will:")
-        st.markdown("1. Visit each website using a browser")
+        st.markdown("1. Check public websites using bounded HTTP requests")
         st.markdown("2. Extract page content and technical signals")
         st.markdown("3. Use AI (Groq/Llama 3.1 70B) to identify gaps and opportunities")
 
@@ -395,7 +722,7 @@ elif st.session_state.current_step == 2:
                     st.success(f"Analyzed {len(results)} leads successfully!")
                 except Exception as e:
                     st.error(f"Analysis failed: {str(e)}")
-                    st.info("Make sure your Groq API key is set in .env and Playwright is installed.")
+                    st.info("Make sure your Groq API key is set in .env and dependencies are installed.")
 
         # Show previous results if available
         if st.session_state.analyzed_leads:
@@ -447,21 +774,21 @@ elif st.session_state.current_step == 3:
             st.markdown(f"""
             <div class="metric-card">
                 <div class="label">🔥 Hot (80-100)</div>
-                <div class="value" style="color: #ff4757;">{hot}</div>
+                <div class="value" style="color: #9c473b;">{hot}</div>
             </div>
             """, unsafe_allow_html=True)
         with col3:
             st.markdown(f"""
             <div class="metric-card">
                 <div class="label">🟡 Warm (60-79)</div>
-                <div class="value" style="color: #ffa502;">{warm}</div>
+                <div class="value" style="color: #835b1d;">{warm}</div>
             </div>
             """, unsafe_allow_html=True)
         with col4:
             st.markdown(f"""
             <div class="metric-card">
                 <div class="label">🟢 Lukewarm (40-59)</div>
-                <div class="value" style="color: #2ed573;">{lukewarm}</div>
+                <div class="value" style="color: #246653;">{lukewarm}</div>
             </div>
             """, unsafe_allow_html=True)
         with col5:

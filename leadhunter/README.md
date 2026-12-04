@@ -19,8 +19,9 @@ An AI-powered tool that finds local businesses, analyzes their digital presence 
 
 | Component | Tool | Why |
 |-----------|------|-----|
-| Lead Discovery | Outscraper API / Manual CSV | Reliable, no scraping maintenance |
-| Website Analysis | Playwright (Python) | Fast, reliable browser automation |
+| Lead Discovery | OpenStreetMap / Overpass API | Community data for modest, user-triggered searches |
+| Place Search | Nominatim | Resolves a town or area before the Overpass query |
+| Website Analysis | Requests + BeautifulSoup | Bounded HTTP fetches and lightweight HTML signals |
 | AI Engine | Groq (Llama 3.1 70B) | Free, fast, OpenAI-compatible |
 | Scoring | Custom weighted algorithm | Transparent, tweakable |
 | Dashboard | Streamlit | Fast to build, looks great, deploys easily |
@@ -69,17 +70,9 @@ You'll know it's active when you see `(venv)` at the start of your terminal prom
 pip install -r requirements.txt
 ```
 
-This installs everything: Streamlit, Playwright, Groq client, Pandas, etc.
+This installs Streamlit, Requests, BeautifulSoup, the Groq client, Pandas, and other dependencies.
 
-### Step 5 — Install Playwright Browsers
-
-```bash
-playwright install chromium
-```
-
-This downloads the Chromium browser that Playwright uses to visit websites.
-
-### Step 6 — Get Your Groq API Key
+### Step 5 — Get Your Groq API Key
 
 1. Go to [https://console.groq.com](https://console.groq.com)
 2. Sign up (free)
@@ -87,7 +80,7 @@ This downloads the Chromium browser that Playwright uses to visit websites.
 4. Create a new key
 5. Copy it
 
-### Step 7 — Configure Environment Variables
+### Step 6 — Configure Environment Variables
 
 ```bash
 cp .env.example .env
@@ -99,10 +92,11 @@ Then edit `.env` with your details:
 nano .env
 ```
 
-Add your Groq API key and customize your services:
+Add your Groq API key, optional OSM contact email, and customize your services:
 
 ```env
 GROQ_API_KEY=gsk_your_key_here
+OSM_CONTACT_EMAIL=you@example.com
 YOUR_SERVICES=Website Redesign,AI Chatbot,Online Booking System,Mobile App,POS System,AI Receptionist
 YOUR_NAME=Your Name
 YOUR_COMPANY=Your Company
@@ -111,7 +105,13 @@ YOUR_EMAIL=you@email.com
 VERTICAL=schools
 ```
 
-### Step 8 — Run the Dashboard
+Online discovery needs no API key. `OSM_CONTACT_EMAIL` is optional but recommended so Nominatim requests identify the app and provide an operator contact. `NOMINATIM_URL` and `OVERPASS_URL` can be changed to another compatible service if requested. Do not put credentials in source files, README files, or chat messages, and never commit `.env`. If an API key is exposed, revoke it with the provider and create a replacement.
+
+Find businesses using OpenStreetMap data via Overpass. Coverage varies by location and category. Results include their source and retrieval date. Please use searches responsibly; public servers may be busy. The form searches within a 1–10 km radius and loads at most 50 records. Place lookups are cached in memory and identical searches are cached for 24 hours within the running app.
+
+OpenStreetMap data requires attribution and is available under the Open Database License (ODbL). Review the [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/), [Overpass usage guidance](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), and [OSM copyright and license terms](https://www.openstreetmap.org/copyright) before using or redistributing data.
+
+### Step 7 — Run the Dashboard
 
 ```bash
 streamlit run app.py
@@ -125,10 +125,14 @@ This opens the dashboard in your browser at `http://localhost:8501`.
 
 ### 1. Input Your Lead List
 
-You have two options:
+You have four options:
 
+- **Search online** by business category and location using OpenStreetMap/Overpass
 - **Upload a CSV/Excel file** with business names, websites, phone numbers, emails, categories, and locations
 - **Use the built-in sample data** to test the system first
+- **Add a business manually** in the dashboard
+
+Online search uses [Nominatim](https://operations.osmfoundation.org/policies/nominatim/) to resolve the requested place and the [Overpass API](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html) to retrieve nearby mapped businesses. LeadHunter saves the unmodified Overpass response under `data/raw/`, along with the OSM object ID, source URL, and retrieval timestamp for each result.
 
 The CSV should have these columns (minimum):
 - `business_name`
@@ -142,9 +146,9 @@ The CSV should have these columns (minimum):
 
 Click **"Analyze Leads"** in the dashboard. The system will:
 
-1. Visit each website using Playwright
-2. Extract the page content
-3. Send it to Groq (Llama 3.1 70B) for analysis
+1. Make bounded HTTP(S) requests to public website hosts, following only validated redirects
+2. Read at most 1 MB of HTML and extract basic page signals with BeautifulSoup
+3. Send the extracted content to Groq (Llama 3.1 70B) for analysis
 4. Detect gaps: mobile-friendliness, SSL, booking system, chatbot, design quality, missing features
 5. Score each lead 0–100
 
@@ -267,7 +271,7 @@ services:
   - type: web
     name: leadhunter
     env: python
-    buildCommand: pip install -r requirements.txt && playwright install chromium
+    buildCommand: pip install -r requirements.txt
     startCommand: streamlit run app.py --server.port $PORT --server.address 0.0.0.0
     envVars:
       - key: GROQ_API_KEY
@@ -313,11 +317,6 @@ Render free tier will sleep after inactivity — first request takes ~30s to wak
 ---
 
 ## Troubleshooting
-
-**Playwright won't install:**
-```bash
-sudo apt install libnss3 libatk-bridge2.0-0 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2
-```
 
 **Groq API errors:**
 - Check your API key in `.env`
