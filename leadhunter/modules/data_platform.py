@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
 import re
 import sqlite3
 import uuid
@@ -16,6 +18,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
 
@@ -179,6 +182,23 @@ def validate_row(row: dict) -> list[str]:
     if phone and len(re.sub(r"\D", "", phone)) < 7:
         reasons.append("invalid_phone")
 
+    rating = normalize_text(row.get("rating"))
+    if rating:
+        try:
+            if not math.isfinite(float(rating)):
+                reasons.append("invalid_rating")
+        except ValueError:
+            reasons.append("invalid_rating")
+
+    review_count = normalize_text(row.get("review_count"))
+    if review_count:
+        try:
+            count = float(review_count)
+            if not math.isfinite(count) or count < 0 or not count.is_integer():
+                reasons.append("invalid_review_count")
+        except ValueError:
+            reasons.append("invalid_review_count")
+
     return reasons
 
 
@@ -219,20 +239,67 @@ def row_json(row: dict) -> str:
     return json.dumps(clean, ensure_ascii=False, sort_keys=True)
 
 
+class _PostgresConnection:
+    def __init__(self, connection):
+        self.connection = connection
+
+    def execute(self, query: str, parameters: tuple = ()):
+        return self.connection.execute(query.replace("?", "%s"), parameters)
+
+    def executescript(self, script: str) -> None:
+        for statement in script.split(";"):
+            if statement.strip():
+                self.connection.execute(statement)
+
+
 class DataPlatform:
-    def __init__(self, project_dir: Path):
+    def __init__(self, project_dir: Path, database_url: str | None = None):
         self.project_dir = Path(project_dir)
         self.data_dir = self.project_dir / "data"
         self.raw_dir = self.data_dir / "raw"
         self.processed_dir = self.data_dir / "processed"
         self.exports_dir = self.data_dir / "exports"
         self.db_path = self.data_dir / "leadhunter.sqlite3"
+        configured_url = database_url if database_url is not None else os.getenv("DATABASE_URL", "")
+        self.database_url = self._normalize_database_url(configured_url)
         for directory in (self.data_dir, self.raw_dir, self.processed_dir, self.exports_dir):
             directory.mkdir(parents=True, exist_ok=True)
         self.init_db()
 
+    @staticmethod
+    def _normalize_database_url(database_url: str) -> str:
+        database_url = database_url.strip()
+        if not database_url:
+            return ""
+
+        parsed = urlsplit(database_url)
+        if parsed.scheme not in ("postgres", "postgresql"):
+            raise ValueError("DATABASE_URL must use the postgres or postgresql scheme.")
+
+        query = parse_qsl(parsed.query, keep_blank_values=True)
+        if not any(key == "sslmode" for key, _ in query):
+            query.append(("sslmode", "require"))
+        scheme = "postgresql" if parsed.scheme == "postgres" else parsed.scheme
+        return urlunsplit(parsed._replace(scheme=scheme, query=urlencode(query)))
+
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
+    def connect(self) -> Iterator[object]:
+        if self.database_url:
+            import psycopg
+            from psycopg.rows import dict_row
+
+            connection = psycopg.connect(
+                self.database_url,
+                row_factory=dict_row,
+                prepare_threshold=None,
+            )
+            try:
+                with connection:
+                    yield _PostgresConnection(connection)
+            finally:
+                connection.close()
+            return
+
         connection = sqlite3.connect(self.db_path)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
@@ -335,6 +402,8 @@ class DataPlatform:
                     report["valid_records"].append(row)
                     seen_record_hashes.add(record_hash)
                 now = utc_now()
+                rating = normalize_text(row["rating"])
+                review_count = normalize_text(row["review_count"])
                 existing = connection.execute(
                     "SELECT id FROM businesses WHERE business_key = ?", (key,)
                 ).fetchone()
@@ -412,8 +481,8 @@ class DataPlatform:
                             normalize_phone(row["phone"]),
                             normalize_email(row["email"]),
                             normalize_url(row["website"]),
-                            row["rating"] if str(row["rating"]).strip() else None,
-                            row["review_count"] if str(row["review_count"]).strip() else None,
+                            float(rating) if rating else None,
+                            int(float(review_count)) if review_count else None,
                             normalize_text(row["address"]),
                             normalize_text(row["google_business_url"]),
                             now,

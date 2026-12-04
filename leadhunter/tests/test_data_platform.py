@@ -4,10 +4,43 @@ from pathlib import Path
 
 import pandas as pd
 
-from modules.data_platform import DataPlatform, normalize_url
+from modules.data_platform import DataPlatform, normalize_url, validate_row
 
 
 class DataPlatformTests(unittest.TestCase):
+    def test_postgres_url_enforces_ssl_and_supports_supabase_postgres_scheme(self):
+        url = DataPlatform._normalize_database_url(
+            "postgres://user:password@db.example.test:6543/leadhunter"
+        )
+
+        self.assertTrue(url.startswith("postgresql://user:password@db.example.test:6543/leadhunter"))
+        self.assertIn("sslmode=require", url)
+
+    def test_postgres_url_preserves_explicit_ssl_mode(self):
+        url = DataPlatform._normalize_database_url(
+            "postgresql://user:password@db.example.test/leadhunter?sslmode=verify-full"
+        )
+
+        self.assertEqual(url.count("sslmode="), 1)
+        self.assertIn("sslmode=verify-full", url)
+
+    def test_rejects_non_postgres_database_url(self):
+        with self.assertRaisesRegex(ValueError, "postgres or postgresql"):
+            DataPlatform._normalize_database_url("sqlite:///not-supported.db")
+
+    def test_invalid_numeric_fields_are_reported_before_loading(self):
+        reasons = validate_row({
+            "business_name": "Example Business",
+            "category": "clinic",
+            "location": "Nairobi",
+            "website": "",
+            "rating": "not-a-number",
+            "review_count": "1.5",
+        })
+
+        self.assertIn("invalid_rating", reasons)
+        self.assertIn("invalid_review_count", reasons)
+
     def test_repeat_import_is_idempotent(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             project_dir = Path(temp_dir)

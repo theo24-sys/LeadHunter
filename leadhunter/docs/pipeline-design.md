@@ -11,6 +11,8 @@
 7. Insert source records transactionally.
 8. Complete the `import_runs` record with source and quality counts.
 
+Set `DATABASE_URL` to a PostgreSQL URI to store pipeline tables in Supabase; the app uses SQLite when it is unset. PostgreSQL connections require SSL. Raw snapshots are still written to the local `data/raw/` directory, so hosted deployments need a durable object-storage target before relying on raw files for long-term lineage.
+
 OSM discovery geocodes one user-entered place with Nominatim and runs one local-radius category query with Overpass. The app caches identical searches for 24 hours and caches place geocoding during the app process. Keep requests user-triggered and modest; public services are shared infrastructure.
 
 ## Idempotency

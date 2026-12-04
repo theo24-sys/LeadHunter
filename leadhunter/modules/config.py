@@ -19,7 +19,8 @@ NOMINATIM_URL = os.getenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org/
 OVERPASS_URL = os.getenv("OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 
 # ── Your Business Info (used in outreach messages) ───────────────────
-YOUR_SERVICES = os.getenv("YOUR_SERVICES", "Website Redesign,AI Chatbot,Online Booking")
+DEFAULT_YOUR_SERVICES = "Website Redesign,AI Chatbot,Online Booking"
+YOUR_SERVICES = os.getenv("YOUR_SERVICES", DEFAULT_YOUR_SERVICES).strip() or DEFAULT_YOUR_SERVICES
 YOUR_NAME = os.getenv("YOUR_NAME", "Your Name")
 YOUR_COMPANY = os.getenv("YOUR_COMPANY", "Your Company")
 YOUR_PHONE = os.getenv("YOUR_PHONE", "+254XXXXXXXXX")
@@ -55,6 +56,9 @@ def validate_config() -> list[str]:
     issues = []
     if not GROQ_API_KEY:
         issues.append("GROQ_API_KEY is not set in .env")
-    if YOUR_SERVICES == "Website Redesign,AI Chatbot,Online Booking":
-        issues.append("YOUR_SERVICES still has default value — customize in .env")
+    if YOUR_SERVICES == DEFAULT_YOUR_SERVICES:
+        issues.append(
+            "YOUR_SERVICES is still the example list. Set it to the services you offer "
+            "in your local .env or your hosting provider's environment settings."
+        )
     return issues

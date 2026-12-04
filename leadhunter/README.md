@@ -1,17 +1,18 @@
-# LeadHunter — Local Lead Finder & Outreach Tool
+# LeadHunter — Business Discovery & Lead Analysis
 
-An AI-powered tool that finds local businesses, analyzes their digital presence for gaps, scores the opportunity, and generates personalized outreach messages. Built for personal use.
+LeadHunter is a Streamlit app for finding local businesses with OpenStreetMap, reviewing data quality, analyzing public websites, scoring opportunities, and drafting outreach. It includes a local data pipeline and supports Supabase PostgreSQL for hosted pipeline storage.
 
 ---
 
 ## What It Does
 
-1. **Finds businesses** by location and category (schools, clinics, restaurants, etc.)
-2. **Analyzes their websites** for gaps (no mobile optimization, no SSL, no booking system, outdated design, etc.)
-3. **Scores each lead** 0–100 based on how well it matches your services
-4. **Generates personalized outreach messages** (WhatsApp + Email variants)
-5. **Exports everything** to a clean Excel spreadsheet
-6. **Dashboard** for reviewing leads, filtering, and tracking outreach
+1. **Discovers businesses** with user-triggered OpenStreetMap/Overpass searches, or accepts CSV/Excel and manual entries.
+2. **Validates and normalizes imports**, tracks accepted/rejected/duplicate rows, and stores raw inputs locally.
+3. **Checks public websites** using bounded HTTP requests and extracts factual signals.
+4. **Uses Groq AI** to summarize website gaps, then scores leads with an explainable rule set.
+5. **Drafts WhatsApp and email outreach** for user review; it does not send messages.
+6. **Exports results** to Excel or CSV.
+7. **Tracks pipeline provenance** in SQLite locally, or Supabase PostgreSQL when configured.
 
 ---
 
@@ -22,117 +23,74 @@ An AI-powered tool that finds local businesses, analyzes their digital presence 
 | Lead Discovery | OpenStreetMap / Overpass API | Community data for modest, user-triggered searches |
 | Place Search | Nominatim | Resolves a town or area before the Overpass query |
 | Website Analysis | Requests + BeautifulSoup | Bounded HTTP fetches and lightweight HTML signals |
-| AI Engine | Groq (Llama 3.1 70B) | Free, fast, OpenAI-compatible |
+| AI Engine | Groq API | Configurable model |
 | Scoring | Custom weighted algorithm | Transparent, tweakable |
 | Dashboard | Streamlit | Fast to build, looks great, deploys easily |
 | Data Export | Pandas + openpyxl | Clean Excel output |
+| Pipeline storage | SQLite locally; Supabase PostgreSQL when `DATABASE_URL` is set | Import history and normalized business records |
 
 ---
 
-## Installation (Zorin OS)
+## Install on Windows 10/11
 
-### Step 1 — Install Python 3.10+
+Open PowerShell and change to the project folder (the folder containing `app.py`):
 
-Zorin OS comes with Python pre-installed. Check your version:
-
-```bash
-python3 --version
+```powershell
+cd "C:\path\to\LeadHunter\leadhunter"
+py --version
 ```
 
-If it's below 3.10, update it:
+Use Python 3.10 or later. Create and activate a virtual environment, then install the packages:
 
-```bash
-sudo apt update && sudo apt upgrade -y
-sudo apt install python3 python3-pip python3-venv -y
-```
-
-### Step 2 — Clone / Copy the Project
-
-Place the `leadhunter` folder anywhere you like (e.g., your home directory):
-
-```bash
-# Example: if you copied it to ~/leadhunter
-cd ~/leadhunter
-```
-
-### Step 3 — Create a Virtual Environment
-
-```bash
-python3 -m venv venv
-source venv/bin/activate
-```
-
-You'll know it's active when you see `(venv)` at the start of your terminal prompt.
-
-### Step 4 — Install Dependencies
-
-```bash
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-This installs Streamlit, Requests, BeautifulSoup, the Groq client, Pandas, and other dependencies.
+If PowerShell blocks activation, use the current terminal session only:
 
-### Step 5 — Get Your Groq API Key
-
-1. Go to [https://console.groq.com](https://console.groq.com)
-2. Sign up (free)
-3. Navigate to "API Keys"
-4. Create a new key
-5. Copy it
-
-### Step 6 — Configure Environment Variables
-
-```bash
-cp .env.example .env
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
 ```
 
-Then edit `.env` with your details:
+Create your local settings file from the template:
 
-```bash
-nano .env
+```powershell
+Copy-Item .env.example .env
+notepad .env
 ```
 
-Add your Groq API key, optional OSM contact email, and customize your services:
+Set `GROQ_API_KEY` to a new key from the [Groq Console](https://console.groq.com/keys), and change `YOUR_SERVICES` to the services you actually offer. Keep `.env` private and never commit it. If a key has been shared or exposed, revoke it and create a replacement.
 
-```env
-GROQ_API_KEY=gsk_your_key_here
-OSM_CONTACT_EMAIL=you@example.com
-YOUR_SERVICES=Website Redesign,AI Chatbot,Online Booking System,Mobile App,POS System,AI Receptionist
-YOUR_NAME=Your Name
-YOUR_COMPANY=Your Company
-YOUR_PHONE=+254XXXXXXXXX
-YOUR_EMAIL=you@email.com
-VERTICAL=schools
-```
+Leave `DATABASE_URL` blank for local SQLite. Optional Supabase setup is described below. `OSM_CONTACT_EMAIL` is recommended for identifying Nominatim requests; online OSM discovery itself does not require an API key.
 
-Online discovery needs no API key. `OSM_CONTACT_EMAIL` is optional but recommended so Nominatim requests identify the app and provide an operator contact. `NOMINATIM_URL` and `OVERPASS_URL` can be changed to another compatible service if requested. Do not put credentials in source files, README files, or chat messages, and never commit `.env`. If an API key is exposed, revoke it with the provider and create a replacement.
+Run the app from the project folder:
 
-Find businesses using OpenStreetMap data via Overpass. Coverage varies by location and category. Results include their source and retrieval date. Please use searches responsibly; public servers may be busy. The form searches within a 1–10 km radius and loads at most 50 records. Place lookups are cached in memory and identical searches are cached for 24 hours within the running app.
-
-OpenStreetMap data requires attribution and is available under the Open Database License (ODbL). Review the [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/), [Overpass usage guidance](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), and [OSM copyright and license terms](https://www.openstreetmap.org/copyright) before using or redistributing data.
-
-### Step 7 — Run the Dashboard
-
-```bash
+```powershell
 streamlit run app.py
 ```
 
-This opens the dashboard in your browser at `http://localhost:8501`.
+Open `http://localhost:8501` in your browser. The app uses a muted grey/aqua dashboard theme.
+
+Online discovery uses Nominatim to resolve a place, then Overpass to find mapped businesses. Search radius is limited to 1–10 km and results to 50. Searches are cached in the running app; coverage varies, and public servers may be busy. Use modest, user-triggered searches. OpenStreetMap data requires attribution and is available under the ODbL; review the [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/), [Overpass usage guidance](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), and [OSM copyright and license terms](https://www.openstreetmap.org/copyright).
 
 ---
 
 ## How It Works (Flow)
 
-### 1. Input Your Lead List
+### 1. Find or Load Businesses
 
-You have four options:
+The first dashboard step provides four input options:
 
 - **Search online** by business category and location using OpenStreetMap/Overpass
 - **Upload a CSV/Excel file** with business names, websites, phone numbers, emails, categories, and locations
 - **Use the built-in sample data** to test the system first
 - **Add a business manually** in the dashboard
 
-Online search uses [Nominatim](https://operations.osmfoundation.org/policies/nominatim/) to resolve the requested place and the [Overpass API](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html) to retrieve nearby mapped businesses. LeadHunter saves the unmodified Overpass response under `data/raw/`, along with the OSM object ID, source URL, and retrieval timestamp for each result.
+Online search uses [Nominatim](https://operations.osmfoundation.org/policies/nominatim/) to resolve the requested place and the [Overpass API](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html) to retrieve nearby mapped businesses. Results include OSM object IDs, source URLs, and retrieval timestamps. The unchanged Overpass response and uploaded files are saved under `data/raw/`.
 
 The CSV should have these columns (minimum):
 - `business_name`
@@ -142,37 +100,38 @@ The CSV should have these columns (minimum):
 - `phone` (optional)
 - `email` (optional)
 
+Imports are normalized and checked for missing names, locations/categories, invalid websites, phone numbers, and email addresses. The dashboard reports rows received, accepted, rejected, and duplicates; rejected-row details are available for file uploads.
+
 ### 2. Analyze Websites
 
-Click **"Analyze Leads"** in the dashboard. The system will:
+Go to **Analyze** and start analysis. The system will:
 
-1. Make bounded HTTP(S) requests to public website hosts, following only validated redirects
-2. Read at most 1 MB of HTML and extract basic page signals with BeautifulSoup
-3. Send the extracted content to Groq (Llama 3.1 70B) for analysis
-4. Detect gaps: mobile-friendliness, SSL, booking system, chatbot, design quality, missing features
-5. Score each lead 0–100
+1. Make bounded HTTP(S) requests only to hosts resolving to public IP addresses
+2. Validate redirects, use request timeouts, and read at most 1 MB of HTML per page
+3. Extract factual page signals with BeautifulSoup
+4. Send the extracted content to Groq using the configured model
+5. Identify gaps such as mobile-friendliness, SSL, booking, chat, and contact forms; return an AI analysis for scoring
 
-### 3. Review Scores & Filter
+### 3. Review, Score, and Filter
 
-The dashboard shows all leads in a clean table with:
-- Score (color-coded: red = low, yellow = medium, green = high)
-- Key gaps detected
-- Recommended services to offer
+The app scores each lead from 0–100 using its configured scoring rules. Review gap summaries, strengths, recommended services, and scores; filter by score, urgency, category, or location.
 
-Filter by score, category, or location to find your best targets.
+### 4. Draft Outreach Messages
 
-### 4. Generate Outreach Messages
-
-Select your top leads and click **"Generate Outreach"**. The AI creates:
+Select leads and generate:
 
 - A **WhatsApp message** (short, conversational)
 - An **Email message** (professional, detailed)
 
-Each message references specific gaps found on their website.
+Drafts use the business details and analysis. Review and send them yourself; LeadHunter does not send messages.
 
 ### 5. Export Results
 
-Download everything as an Excel file with all data: scores, gaps, messages, and contact info.
+Download the current results as Excel or CSV.
+
+### Pipeline Storage
+
+The data platform records import runs, normalized businesses, source-specific lead records, and rejected rows. SQLite is used by default. When `DATABASE_URL` points to PostgreSQL, those tables are stored in Supabase instead. Raw source files and exports remain in the local `data/` directory, and the active lead/analysis workflow remains in Streamlit session state.
 
 ---
 
@@ -180,21 +139,23 @@ Download everything as an Excel file with all data: scores, gaps, messages, and 
 
 ```
 leadhunter/
-├── README.md              ← This file
-├── app.py                 ← Streamlit dashboard (main entry point)
-├── requirements.txt       ← All Python dependencies
-├── .env.example           ← Environment variables template
-├── .gitignore             ← Git ignore rules
+├── .streamlit/config.toml  # Streamlit theme and local-server settings
+├── app.py                  # Streamlit dashboard and workflow
 ├── modules/
-│   ├── __init__.py        ← Package init
-│   ├── config.py          ← Loads .env and app configuration
-│   ├── lead_finder.py     ← Lead discovery (CSV input / API)
-│   ├── website_analyzer.py← Website scraping + AI analysis
-│   ├── scoring.py         ← Weighted scoring algorithm
-│   ├── outreach.py        ← Outreach message generator
-│   └── exporter.py        ← Excel/CSV export
-├── data/                  ← Where CSV/Excel files are stored
-└── assets/                ← Logos, screenshots (optional)
+│   ├── config.py           # Environment-based configuration
+│   ├── data_platform.py    # SQLite/PostgreSQL pipeline storage and validation
+│   ├── osm_discovery.py    # Nominatim and Overpass discovery
+│   ├── website_analyzer.py # Bounded website checks and Groq analysis
+│   ├── scoring.py          # Explainable lead scores
+│   ├── outreach.py         # Outreach message drafts
+│   ├── lead_finder.py      # CSV/Excel and sample input
+│   └── exporter.py         # Excel/CSV export
+├── tests/                  # Unit tests with mocked provider/network requests
+├── docs/                   # Data dictionary, pipeline, privacy notes
+├── data/                   # Local database, raw inputs, and exports (gitignored)
+├── .env.example            # Environment settings template
+├── render.yaml             # Render deployment configuration
+└── requirements.txt        # Python dependencies
 ```
 
 ---
@@ -239,7 +200,7 @@ Edit `.env`:
 VERTICAL=schools
 ```
 
-Then customize the gap detection in `modules/website_analyzer.py` by adjusting the analysis prompt.
+Then customize the gap detection in `modules/website_analyzer.py` by adjusting the analysis prompt. If you see the default-services warning, set your real `YOUR_SERVICES` value in `.env`; for Render, set it in the service's environment settings.
 
 ### Adjust Scoring Weights
 
@@ -247,91 +208,79 @@ Edit the weights in `modules/scoring.py`. Simple dictionary — change the numbe
 
 ### Change the AI Model
 
-Edit `modules/config.py`:
-```python
-GROQ_MODEL = "llama-3.1-70b-versatile"  # or "mixtral-8x7b-32768"
+Set `GROQ_MODEL` in `.env` or your hosting provider's environment settings:
+```env
+GROQ_MODEL=llama-3.1-70b-versatile
 ```
 
 ---
 
-## Deployment to Render (Optional — Later)
+## Hosted Supabase Database and Render Deployment
 
-If you want to host the dashboard online:
+SQLite is suitable for local development, but its files are not durable on many app-hosting platforms. For a hosted deployment, create a Supabase project and configure these secrets in the hosting provider's environment settings:
 
-### Step 1 — Create a `Procfile`
+- `DATABASE_URL`: the PostgreSQL URI from Supabase **Connect**. Use the pooler URI if direct database networking is unavailable. The app adds `sslmode=require` if the URI does not specify an SSL mode.
+- `GROQ_API_KEY`: your Groq API key.
+- `YOUR_SERVICES`: a comma-separated list of services you actually offer. The example list is intentionally flagged as needing customization.
 
-```
-web: streamlit run app.py --server.port $PORT --server.address 0.0.0.0
-```
+The Render blueprint declares these as unsynced environment variables. Set them in Render's service settings; do not commit them to `render.yaml`. The `YOUR_SERVICES` warning means you still need to replace the example list with your own services in `.env` locally or Render's environment settings when hosted.
 
-### Step 2 — Create a `render.yaml`
+1. Create a Supabase project and copy its PostgreSQL URI from **Connect**. Use the pooler URI if your hosting provider cannot reach the direct database address.
+2. Connect the GitHub repository to Render and configure the service root directory as `leadhunter` (the folder containing `app.py` and `render.yaml`).
+3. In Render's environment settings, provide `DATABASE_URL`, `GROQ_API_KEY`, and a customized `YOUR_SERVICES`. Keep these values private.
+4. Deploy and confirm the app starts successfully and creates its import-history tables in Supabase.
 
-```yaml
-services:
-  - type: web
-    name: leadhunter
-    env: python
-    buildCommand: pip install -r requirements.txt
-    startCommand: streamlit run app.py --server.port $PORT --server.address 0.0.0.0
-    envVars:
-      - key: GROQ_API_KEY
-        sync: false
-      - key: YOUR_SERVICES
-        value: "Website Redesign,AI Chatbot"
-```
-
-### Step 3 — Push to GitHub
-
-```bash
-git init
-git add .
-git commit -m "Initial commit"
-gh repo create leadhunter --public --source=.
-git push -u origin main
-```
-
-### Step 4 — Deploy on Render
-
-1. Go to [render.com](https://render.com)
-2. Sign up → New Web Service
-3. Connect your GitHub repo
-4. Set environment variables (GROQ_API_KEY, etc.)
-5. Deploy
-
-Render free tier will sleep after inactivity — first request takes ~30s to wake up. That's fine for personal use.
+The app uses SSL for the PostgreSQL connection. Supabase persists the pipeline import, business, lead-record, and rejection tables. Raw input snapshots and generated exports still use the app's local `data/` directory, which may be ephemeral on a hosting platform; active lead/analysis selections remain in Streamlit session state. Do not expose a hosted instance with real prospect data until authentication/authorization, durable raw-file storage, persistent workflow state, and backup/deletion procedures are in place.
 
 ---
 
 ## Daily Usage Workflow
 
-1. Open terminal → `cd ~/leadhunter && source venv/bin/activate`
-2. Run `streamlit run app.py`
-3. Upload your lead CSV (or use sample data)
-4. Click "Analyze Leads"
-5. Review scores, filter for top leads
-6. Generate outreach messages
-7. Export to Excel
-8. Send messages manually (WhatsApp / Email)
-9. Track which ones reply
+From PowerShell, in the `leadhunter` project directory:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+streamlit run app.py
+```
+
+In the dashboard: search OpenStreetMap or load sample/file/manual leads, review import quality, analyze websites, review scores, generate outreach drafts, then export to Excel or CSV. Outreach is not sent automatically.
+
+Run the unit tests from the same directory:
+
+```powershell
+python -m unittest discover -s tests -p "test_*.py"
+```
 
 ---
 
 ## Troubleshooting
 
 **Groq API errors:**
-- Check your API key in `.env`
+- Check `GROQ_API_KEY` in `.env` locally or the hosting provider's environment settings
+- Revoke and replace the key if it was exposed
 - Verify you're connected to the internet
-- Try a different model (mixtral-8x7b-32768)
+- Check that `GROQ_MODEL` is supported by your Groq account
 
 **Streamlit won't start:**
-```bash
-pip install --upgrade streamlit
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+streamlit run app.py
 ```
 
+**PowerShell blocks virtual-environment activation:**
+
+Use the process-scoped policy change shown in the Windows installation section; it applies only to the current terminal.
+
+**Supabase/PostgreSQL connection errors:**
+- Check that `DATABASE_URL` is the PostgreSQL connection URI, not a Supabase API key
+- Use the Supabase pooler URI when the host cannot connect to the direct database endpoint
+- Confirm the database password is URL-encoded and the Supabase project is active
+- Do not paste the connection URI into chat or commit it
+
 **Analysis is slow:**
-- Groq processes one lead at a time
-- 50 leads typically take 5-10 minutes
-- This is normal — let it run in the background
+- Website requests have timeouts and Groq analyzes leads sequentially
+- Reduce the number of leads per analysis run if needed
 
 ---
 
