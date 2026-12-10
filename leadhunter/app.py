@@ -41,6 +41,20 @@ from modules.osm_discovery import (
 )
 from modules.kenya import KENYAN_COUNTIES
 
+NAVIGATION_STEPS = (
+    "1. Discovery & Ingestion",
+    "2. Website Audit",
+    "3. Lead Triage",
+    "4. Outreach Studio",
+    "5. History & Exports",
+)
+
+
+def _navigate_to_selected_step():
+    st.session_state.current_step = NAVIGATION_STEPS.index(
+        st.session_state.navigation_step
+    ) + 1
+
 
 # ── Page Config ──────────────────────────────────────────────────────
 st.set_page_config(
@@ -511,28 +525,16 @@ with st.sidebar:
 
     # Navigation
     st.markdown("### :material/near_me: Navigation")
-    nav_choice = st.radio(
+    navigation_step = NAVIGATION_STEPS[st.session_state.current_step - 1]
+    if st.session_state.get("navigation_step") != navigation_step:
+        st.session_state.navigation_step = navigation_step
+    st.radio(
         "Go to:",
-        [
-            "1. Discovery & Ingestion",
-            "2. Website Audit",
-            "3. Lead Triage",
-            "4. Outreach Studio",
-            "5. History & Exports",
-        ],
+        NAVIGATION_STEPS,
         label_visibility="collapsed",
+        key="navigation_step",
+        on_change=_navigate_to_selected_step,
     )
-
-    if nav_choice == "1. Discovery & Ingestion":
-        st.session_state.current_step = 1
-    elif nav_choice == "2. Website Audit":
-        st.session_state.current_step = 2
-    elif nav_choice == "3. Lead Triage":
-        st.session_state.current_step = 3
-    elif nav_choice == "4. Outreach Studio":
-        st.session_state.current_step = 4
-    elif nav_choice == "5. History & Exports":
-        st.session_state.current_step = 5
 
     st.markdown("---")
     st.markdown("### :material/lightbulb: Tips")
