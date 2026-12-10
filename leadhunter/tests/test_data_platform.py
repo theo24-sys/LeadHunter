@@ -1,17 +1,35 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pandas as pd
 
 from modules.data_platform import (
     DataPlatform,
+    _PostgresConnection,
     normalize_url,
     validate_row,
 )
 
 
 class DataPlatformTests(unittest.TestCase):
+    def test_postgres_executemany_uses_cursor(self):
+        connection = MagicMock()
+        cursor = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        rows = [("first",), ("second",)]
+
+        _PostgresConnection(connection).executemany(
+            "INSERT INTO example (name) VALUES (?)",
+            rows,
+        )
+
+        cursor.executemany.assert_called_once_with(
+            "INSERT INTO example (name) VALUES (%s)",
+            rows,
+        )
+
     def test_postgres_url_enforces_ssl_and_supports_supabase_postgres_scheme(self):
         url = DataPlatform._normalize_database_url(
             "postgres://user:password@db.example.test:6543/leadhunter"
