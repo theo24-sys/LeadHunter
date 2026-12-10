@@ -231,7 +231,7 @@ class OSMDiscoveryClient:
             candidates = self._geocode_candidates(query, limit=5)
             for result in candidates:
                 if (
-                    result.get("class") == "boundary"
+                    (result.get("category") or result.get("class")) == "boundary"
                     and result.get("type") == "administrative"
                     and result.get("osm_type") in ("relation", "way")
                 ):

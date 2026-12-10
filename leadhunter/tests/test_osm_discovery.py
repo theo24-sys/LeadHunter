@@ -125,6 +125,31 @@ class OSMDiscoveryTests(unittest.TestCase):
         self.assertEqual(leads.iloc[0]["discovery_status"], "discovered")
         self.assertEqual(leads.iloc[0]["verification_status"], "unverified")
 
+    def test_county_geocoder_accepts_nominatim_category_field(self):
+        historic_place = {
+            "category": "boundary",
+            "type": "historic",
+            "osm_type": "relation",
+            "osm_id": 21282311,
+        }
+        county_boundary = {
+            "category": "boundary",
+            "type": "administrative",
+            "addresstype": "state",
+            "osm_type": "relation",
+            "osm_id": 3495564,
+        }
+
+        with patch.object(
+            self.client,
+            "_geocode_candidates",
+            return_value=[historic_place, county_boundary],
+        ):
+            matched_boundary = self.client._geocode_county_boundary("Turkana")
+
+        self.assertIs(matched_boundary, county_boundary)
+        self.assertEqual(self.client._area_id(matched_boundary), 3_603_495_564)
+
     def test_nationwide_county_list_contains_47_unique_counties(self):
         self.assertEqual(len(KENYAN_COUNTIES), 47)
         self.assertEqual(len(set(KENYAN_COUNTIES)), 47)
