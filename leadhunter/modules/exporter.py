@@ -14,6 +14,7 @@ EXPORT_COLUMNS = [
     "category",
     "location",
     "county",
+    "pipeline_status",
     "source_name",
     "source_id",
     "source_url",

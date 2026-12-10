@@ -116,7 +116,7 @@ Go to **Analyze** and start analysis. The system will:
 
 ### 3. Review, Score, and Filter
 
-The triage workspace shows aggregate metrics, a filterable lead list, and a detail inspector with source, verification, observed evidence, and score breakdown. Filter by score, urgency, industry/category, and county. The 0–100 score is based on configured scan signals, not AI conclusions. A missing URL or unreachable page is not treated as proof that a business has no website, and features not detected on the scanned page are not proof that the business lacks them. Website checks are lightweight heuristics and should be reviewed before outreach.
+The triage workspace shows aggregate metrics, a filterable lead list, and a detail inspector with source, verification, observed evidence, score breakdown, and a persistent pipeline status. Track each lead as **New**, **Contacted**, **Responded**, **Accepted**, **In progress**, **Completed**, or **Rejected**; filter by stage, update stages in triage or **History & Exports**, and review saved status counts. Statuses are stored in SQLite locally or Supabase when configured. Filter leads by score, urgency, industry/category, county, and pipeline stage. The 0–100 score is based on configured scan signals, not AI conclusions. A missing URL or unreachable page is not treated as proof that a business has no website, and features not detected on the scanned page are not proof that the business lacks them. Website checks are lightweight heuristics and should be reviewed before outreach.
 
 ### 4. Draft Outreach Messages
 
@@ -133,7 +133,7 @@ Download the current results as Excel or CSV.
 
 ### Pipeline Storage
 
-The data platform records import runs, normalized businesses, source-specific lead records, and rejected rows. SQLite is used by default. When `DATABASE_URL` points to PostgreSQL, those tables are stored in Supabase instead. Raw source files and exports remain in the local `data/` directory, and the active lead/analysis workflow remains in Streamlit session state.
+The data platform records import runs, normalized businesses, source-specific lead records, rejected rows, and lead pipeline statuses. SQLite is used by default. When `DATABASE_URL` points to PostgreSQL, those tables are stored in Supabase instead. Raw source files and exports remain in the local `data/` directory, and the active lead/analysis workflow remains in Streamlit session state.
 
 ---
 
@@ -252,7 +252,7 @@ requirements.txt
 
 Streamlit Community Cloud secrets are read through Streamlit's secrets API; local `.env` values continue to work for development. The app adds `sslmode=require` when the connection string does not specify an SSL mode.
 
-**Production data limitations:** Supabase currently stores the import history, businesses, lead records, and rejections. Uploaded source snapshots and exports are written to the app's local `data/` directory, which is not durable on Streamlit Community Cloud. Workflow state is held in Streamlit session state. Do not treat this as production-ready for real prospect data until durable file storage, persistent workflow state, and backup/deletion procedures are implemented. Private app access limits who can open the UI; it is not per-user authorization inside the database.
+**Production data limitations:** Supabase currently stores the import history, businesses, lead records, rejections, and pipeline statuses. Uploaded source snapshots and exports are written to the app's local `data/` directory, which is not durable on Streamlit Community Cloud. Active lead/analysis workflow state is held in Streamlit session state. Do not treat this as production-ready for real prospect data until durable file storage, persistent workflow state, and backup/deletion procedures are implemented. Private app access limits who can open the UI; it is not per-user authorization inside the database.
 
 ---
 

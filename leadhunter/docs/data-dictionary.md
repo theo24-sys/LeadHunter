@@ -8,6 +8,7 @@
 | `rejections` | Rejected row number, reason, and raw JSON |
 | `lead_records` | Source-specific contact and lead values linked to a business and import; the raw JSON retains provider-specific provenance such as OSM object ID, source URL, and retrieval time |
 | `businesses` | Stable, normalized business identity |
+| `lead_pipeline_status` | Persistent outreach/project stage for each lead key, including business metadata and created/updated timestamps |
 
 ## Business keys
 
@@ -31,3 +32,7 @@ The same file is idempotent because `lead_records` has a unique identity combini
 | `conflicting_fields` | Names of comparable fields that disagree across matching source records |
 
 These statuses are independent: a responding website does not verify business ownership or identity. Website feature checks are observations from the scanned page, not proof that a feature is absent from the business.
+
+## Outreach and project pipeline
+
+`lead_pipeline_status.status` is one of `New`, `Contacted`, `Responded`, `Accepted`, `In progress`, `Completed`, or `Rejected`. New leads are registered when they first reach lead triage; users can update the stage from the lead inspector. The History & Exports screen counts persisted leads by stage. Statuses are stored in the same SQLite or PostgreSQL database as the import pipeline.

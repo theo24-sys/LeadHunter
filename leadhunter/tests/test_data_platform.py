@@ -4,7 +4,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from modules.data_platform import DataPlatform, normalize_url, validate_row
+from modules.data_platform import (
+    DataPlatform,
+    normalize_url,
+    validate_row,
+)
 
 
 class DataPlatformTests(unittest.TestCase):
@@ -139,6 +143,44 @@ class DataPlatformTests(unittest.TestCase):
             platform = DataPlatform(Path(temp_dir), database_url="")
             with self.assertRaisesRegex(ValueError, "between 1 and 100"):
                 platform.list_import_runs(101)
+
+    def test_pipeline_status_persists_and_analytics_count_saved_leads(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project_dir = Path(temp_dir)
+            lead = {
+                "lead_key": "osm:node/123",
+                "business_name": "Example Clinic",
+                "category": "clinic",
+                "county": "Nairobi",
+            }
+            platform = DataPlatform(project_dir, database_url="")
+
+            statuses = platform.ensure_pipeline_leads([lead])
+            self.assertEqual(statuses["osm:node/123"], "New")
+
+            platform.update_pipeline_status(lead, "Accepted")
+
+            reloaded = DataPlatform(project_dir, database_url="")
+            statuses = reloaded.ensure_pipeline_leads([lead])
+            counts = reloaded.pipeline_status_counts()
+
+            self.assertEqual(statuses["osm:node/123"], "Accepted")
+            self.assertEqual(counts["Accepted"], 1)
+            self.assertEqual(counts["New"], 0)
+            tracked_leads = reloaded.list_pipeline_leads()
+            self.assertEqual(tracked_leads[0]["business_name"], "Example Clinic")
+            self.assertEqual(tracked_leads[0]["status"], "Accepted")
+            with self.assertRaisesRegex(ValueError, "between 1 and 500"):
+                reloaded.list_pipeline_leads(501)
+
+    def test_pipeline_status_rejects_unknown_status(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            platform = DataPlatform(Path(temp_dir), database_url="")
+            with self.assertRaisesRegex(ValueError, "Unsupported pipeline status"):
+                platform.update_pipeline_status(
+                    {"lead_key": "example"},
+                    "Maybe",
+                )
 
 
 if __name__ == "__main__":

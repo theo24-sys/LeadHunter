@@ -44,6 +44,16 @@ OPTIONAL_COLUMNS = (
     "longitude",
 )
 
+PIPELINE_STATUSES = (
+    "New",
+    "Contacted",
+    "Responded",
+    "Accepted",
+    "In progress",
+    "Completed",
+    "Rejected",
+)
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS import_runs (
@@ -105,8 +115,20 @@ CREATE TABLE IF NOT EXISTS rejections (
     FOREIGN KEY (import_id) REFERENCES import_runs(id)
 );
 
+CREATE TABLE IF NOT EXISTS lead_pipeline_status (
+    lead_key TEXT PRIMARY KEY,
+    business_name TEXT NOT NULL,
+    category TEXT,
+    county TEXT,
+    status TEXT NOT NULL DEFAULT 'New',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (status IN ('New', 'Contacted', 'Responded', 'Accepted', 'In progress', 'Completed', 'Rejected'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_lead_records_business ON lead_records(business_id);
 CREATE INDEX IF NOT EXISTS idx_rejections_import ON rejections(import_id);
+CREATE INDEX IF NOT EXISTS idx_pipeline_status_status ON lead_pipeline_status(status);
 """
 
 
@@ -339,6 +361,9 @@ class _PostgresConnection:
 
     def execute(self, query: str, parameters: tuple = ()):
         return self.connection.execute(query.replace("?", "%s"), parameters)
+
+    def executemany(self, query: str, parameters: list[tuple]) -> None:
+        self.connection.executemany(query.replace("?", "%s"), parameters)
 
     def executescript(self, script: str) -> None:
         for statement in script.split(";"):
@@ -643,3 +668,106 @@ class DataPlatform:
                 (limit,),
             ).fetchall()
         return [dict(run) for run in runs]
+
+    def ensure_pipeline_leads(self, leads: list[dict]) -> dict[str, str]:
+        """Create default New statuses for leads not tracked yet and return their statuses."""
+        now = utc_now()
+        rows = []
+        for lead in leads:
+            lead_key = normalize_text(lead.get("lead_key"))
+            if not lead_key:
+                raise ValueError("Each pipeline lead must have a stable lead_key.")
+            rows.append((
+                lead_key,
+                normalize_text(lead.get("business_name")) or "Unnamed business",
+                normalize_text(lead.get("category")),
+                normalize_text(lead.get("county")),
+                now,
+                now,
+            ))
+
+        with self.connect() as connection:
+            if rows:
+                connection.executemany(
+                    """
+                    INSERT INTO lead_pipeline_status (
+                        lead_key, business_name, category, county, status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, 'New', ?, ?)
+                    ON CONFLICT (lead_key) DO NOTHING
+                    """,
+                    rows,
+                )
+            statuses = connection.execute(
+                "SELECT lead_key, status FROM lead_pipeline_status"
+            ).fetchall()
+        return {
+            row["lead_key"]: row["status"]
+            for row in statuses
+        }
+
+    def update_pipeline_status(self, lead: dict, status: str) -> None:
+        """Create or update one lead's persistent pipeline status."""
+        if status not in PIPELINE_STATUSES:
+            raise ValueError(f"Unsupported pipeline status: {status}.")
+        lead_key = normalize_text(lead.get("lead_key"))
+        if not lead_key:
+            raise ValueError("A stable lead_key is required to save pipeline status.")
+
+        now = utc_now()
+        with self.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO lead_pipeline_status (
+                    lead_key, business_name, category, county, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (lead_key) DO UPDATE SET
+                    business_name = excluded.business_name,
+                    category = excluded.category,
+                    county = excluded.county,
+                    status = excluded.status,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    lead_key,
+                    normalize_text(lead.get("business_name")) or "Unnamed business",
+                    normalize_text(lead.get("category")),
+                    normalize_text(lead.get("county")),
+                    status,
+                    now,
+                    now,
+                ),
+            )
+
+    def pipeline_status_counts(self) -> dict[str, int]:
+        """Return persisted lead counts for each pipeline stage."""
+        counts = {status: 0 for status in PIPELINE_STATUSES}
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT status, COUNT(*) AS count FROM lead_pipeline_status GROUP BY status"
+            ).fetchall()
+        for row in rows:
+            if row["status"] in counts:
+                counts[row["status"]] = row["count"]
+        return counts
+
+    def list_pipeline_leads(self, limit: int = 200) -> list[dict]:
+        """Return recently updated tracked leads with source business details."""
+        if not 1 <= limit <= 500:
+            raise ValueError("Pipeline lead limit must be between 1 and 500.")
+        with self.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT pipeline.lead_key, pipeline.business_name, pipeline.category,
+                    pipeline.county, pipeline.status, pipeline.updated_at,
+                    businesses.normalized_location AS location,
+                    businesses.normalized_phone AS phone,
+                    businesses.normalized_email AS email,
+                    businesses.normalized_website AS website
+                FROM lead_pipeline_status AS pipeline
+                LEFT JOIN businesses ON businesses.business_key = pipeline.lead_key
+                ORDER BY pipeline.updated_at DESC, pipeline.business_name
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]

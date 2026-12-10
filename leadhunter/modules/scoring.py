@@ -132,6 +132,7 @@ def score_all_leads(results: list[dict], leads_df) -> list[dict]:
             "category": result.get("category", ""),
             "location": result.get("location", ""),
             "county": result.get("county", ""),
+            "pipeline_status": result.get("pipeline_status", "New"),
             "phone": result.get("phone", ""),
             "email": result.get("email", ""),
             "website": result.get("website", ""),

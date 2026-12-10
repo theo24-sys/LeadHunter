@@ -27,7 +27,12 @@ from modules.website_analyzer import analyze_all_leads
 from modules.scoring import score_all_leads
 from modules.outreach import generate_outreach_for_all
 from modules.exporter import export_to_excel, export_to_csv
-from modules.data_platform import DataPlatform, reconcile_source_records
+from modules.data_platform import (
+    PIPELINE_STATUSES,
+    DataPlatform,
+    business_key,
+    reconcile_source_records,
+)
 from modules.osm_discovery import (
     ALL_BUSINESSES_CATEGORY,
     CATEGORY_TAGS,
@@ -125,9 +130,9 @@ st.markdown("""
     }
 
     .block-container {
-        max-width: 1440px;
-        padding-top: 2rem;
-        padding-bottom: 3.5rem;
+        max-width: 1280px;
+        padding-top: 1.5rem;
+        padding-bottom: 2rem;
     }
 
     [data-testid="stHeader"] {
@@ -150,9 +155,9 @@ st.markdown("""
         border: 1px solid rgba(190, 239, 234, 0.22);
         border-radius: 18px;
         box-shadow: 0 12px 30px rgba(28, 57, 63, 0.12);
-        margin: 0 0 1.75rem;
+        margin: 0 0 1.25rem;
         overflow: hidden;
-        padding: 2rem 2.2rem;
+        padding: 1.25rem 1.75rem;
         position: relative;
     }
 
@@ -245,7 +250,7 @@ st.markdown("""
         font-size: 0.68rem;
         font-weight: 700;
         letter-spacing: 0.16em;
-        margin: 1.35rem 0 0;
+        margin: 0.8rem 0 0;
         position: relative;
         text-transform: uppercase;
         z-index: 1;
@@ -384,6 +389,12 @@ st.markdown("""
         overflow: hidden;
     }
 
+    [data-testid="stVerticalBlockBorderWrapper"] {
+        background: var(--surface);
+        border-radius: 14px;
+        box-shadow: 0 4px 14px rgba(23, 45, 53, 0.045);
+    }
+
     [data-testid="stAlert"] {
         background: var(--surface-raised);
         border: 1px solid var(--line);
@@ -411,7 +422,7 @@ st.markdown("""
         }
 
         .dashboard-header {
-            padding: 1.35rem;
+            padding: 1.1rem 1.25rem;
         }
 
         .brand-lockup {
@@ -483,10 +494,13 @@ with st.sidebar:
     st.markdown(f"**Company:** {YOUR_COMPANY}")
     st.markdown("---")
     st.markdown("### :material/monitoring: Status")
-    if st.session_state.leads_df is not None:
-        st.markdown(f"**Leads loaded:** {len(st.session_state.leads_df)}")
-    else:
-        st.markdown("**Leads loaded:** 0")
+    leads_loaded = (
+        len(st.session_state.leads_df)
+        if st.session_state.leads_df is not None
+        else 0
+    )
+    with st.container(border=True):
+        st.metric("Leads loaded", leads_loaded)
 
     if st.session_state.scored_leads:
         hot = sum(1 for l in st.session_state.scored_leads if l.get("urgency") == "hot")
@@ -524,7 +538,8 @@ with st.sidebar:
     st.markdown("### :material/lightbulb: Tips")
     st.markdown("- Start with **sample data** to test the system")
     st.markdown("- Focus on leads with **score 60+**")
-    st.markdown("- Customize your outreach tone in `.env`")
+    st.markdown("- Set deployment values in **Settings → Secrets**")
+    st.markdown("- Choose an outreach tone in the Outreach Studio")
 
 # ── Step 1: Load Leads ───────────────────────────────────────────────
 if st.session_state.current_step == 1:
@@ -538,228 +553,243 @@ if st.session_state.current_step == 1:
     ])
 
     with tab_search:
-        st.markdown(
-            "Search mapped businesses by county across Kenya or around a specific town. "
-            "OpenStreetMap coverage varies; county results are capped and are not an "
-            "exhaustive census."
-        )
-        st.caption(
-            "Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), "
-            "available under the Open Database License (ODbL)."
-        )
-        search_mode = st.radio(
-            "Search scope",
-            ["County-wide", "Around a town"],
-            horizontal=True,
-        )
-        append_discovered = st.checkbox(
-            "Add new results to the current lead list",
-            value=True,
-        )
-
-        with st.form("osm_search"):
-            search_category = st.selectbox(
-                "Industry",
-                options=[ALL_BUSINESSES_CATEGORY, *sorted(CATEGORY_TAGS)],
-                format_func=lambda value: value.title(),
+        with st.container(border=True):
+            st.caption(
+                "Discover mapped businesses across Kenya by industry and location."
             )
-            if search_mode == "County-wide":
-                search_county = st.selectbox("County", KENYAN_COUNTIES)
-                result_limit = st.number_input(
-                    "Maximum results for this county",
-                    min_value=1,
-                    max_value=250,
-                    value=100,
-                    help=(
-                        "A safety cap for one county search. Results may be incomplete; "
-                        "narrow the industry to improve coverage."
-                    ),
+            with st.expander("Data coverage & OpenStreetMap notes"):
+                st.caption(
+                    "Coverage varies by region. County-wide results are capped at 250 "
+                    "and are not an exhaustive census; shared public servers may time out."
                 )
-            else:
-                search_location = st.text_input(
-                    "Town or area",
-                    placeholder="e.g., Naivasha, Nakuru County",
-                    help="Include the county and Kenya when a place name may be ambiguous.",
+                st.caption(
+                    "Map data © [OpenStreetMap contributors]"
+                    "(https://www.openstreetmap.org/copyright), available under the ODbL."
                 )
-                radius_km = st.slider("Search radius (km)", min_value=1, max_value=10, value=5)
-                result_limit = st.number_input(
-                    "Maximum businesses to load",
-                    min_value=1,
-                    max_value=50,
-                    value=25,
-                )
-            search_submitted = st.form_submit_button(
-                "Search OpenStreetMap",
-                type="primary",
-                icon=":material/search:",
-            )
 
-        if search_submitted:
-            try:
-                search_area = (
-                    f"{search_county} County, Kenya"
-                    if search_mode == "County-wide"
-                    else search_location
+            scope_col, append_col = st.columns([1, 1])
+            with scope_col:
+                search_mode = st.radio(
+                    "Search scope",
+                    ["County-wide", "Around a town"],
+                    horizontal=True,
                 )
-                with st.spinner(f"Searching OpenStreetMap for {search_area}..."):
-                    if search_mode == "County-wide":
-                        discovered_df, raw_response, resolved_location = search_osm_county_cached(
-                            search_category,
-                            search_county,
-                            int(result_limit),
-                            OSM_CONTACT_EMAIL,
-                            NOMINATIM_URL,
-                            OVERPASS_URL,
-                        )
-                    else:
-                        discovered_df, raw_response, resolved_location = search_osm_cached(
-                            search_category,
-                            search_location,
-                            int(radius_km),
-                            int(result_limit),
-                            OSM_CONTACT_EMAIL,
-                            NOMINATIM_URL,
-                            OVERPASS_URL,
-                        )
-                    platform = DataPlatform(Path(__file__).parent)
-                    import_report = platform.import_dataframe(
-                        discovered_df,
-                        source_name=(
-                            f"openstreetmap_overpass: {search_category}, {resolved_location}"
+            with append_col:
+                append_discovered = st.checkbox(
+                    "Add results to current lead list",
+                    value=True,
+                )
+
+            with st.form("osm_search"):
+                search_category = st.selectbox(
+                    "Industry",
+                    options=[ALL_BUSINESSES_CATEGORY, *sorted(CATEGORY_TAGS)],
+                    format_func=lambda value: value.title(),
+                )
+                if search_mode == "County-wide":
+                    search_county = st.selectbox("County", KENYAN_COUNTIES)
+                    result_limit = st.number_input(
+                        "Maximum results for this county",
+                        min_value=1,
+                        max_value=250,
+                        value=100,
+                        help=(
+                            "A safety cap for one county search. Results may be incomplete; "
+                            "narrow the industry to improve coverage."
                         ),
-                        raw_payload=raw_response,
                     )
-
-                set_current_leads(
-                    import_report["valid_records"],
-                    append=append_discovered,
-                )
-                st.session_state.last_import_report = import_report
-
-                report_col1, report_col2, report_col3, report_col4 = st.columns(4)
-                report_col1.metric("Rows received", import_report["received"])
-                report_col2.metric("Accepted", import_report["accepted"])
-                report_col3.metric("Rejected", import_report["rejected"])
-                report_col4.metric("Duplicates", import_report["duplicates"])
-                if st.session_state.leads_df.empty:
-                    st.info("No named businesses were found for this category and radius.")
                 else:
-                    st.success(
-                        f"Current list: {len(st.session_state.leads_df)} records. "
-                        f"Latest search area: {resolved_location}."
+                    search_location = st.text_input(
+                        "Town or area",
+                        placeholder="e.g., Naivasha, Nakuru County",
+                        help="Include the county and Kenya when a place name may be ambiguous.",
                     )
-                    st.caption(
-                        "Records are source-discovered, not independently verified. "
-                        "Missing fields remain unknown."
+                    radius_km = st.slider(
+                        "Search radius (km)",
+                        min_value=1,
+                        max_value=10,
+                        value=5,
                     )
-                    st.dataframe(
-                        st.session_state.leads_df,
-                        use_container_width=True,
-                        hide_index=True,
+                    result_limit = st.number_input(
+                        "Maximum businesses to load",
+                        min_value=1,
+                        max_value=50,
+                        value=25,
                     )
-            except (OSMDiscoveryError, ValueError, OSError) as e:
-                st.error(f"Online search failed: {e}")
+                search_submitted = st.form_submit_button(
+                    "Search OpenStreetMap",
+                    type="primary",
+                    icon=":material/search:",
+                )
+
+            if search_submitted:
+                try:
+                    search_area = (
+                        f"{search_county} County, Kenya"
+                        if search_mode == "County-wide"
+                        else search_location
+                    )
+                    with st.spinner(f"Searching OpenStreetMap for {search_area}..."):
+                        if search_mode == "County-wide":
+                            discovered_df, raw_response, resolved_location = search_osm_county_cached(
+                                search_category,
+                                search_county,
+                                int(result_limit),
+                                OSM_CONTACT_EMAIL,
+                                NOMINATIM_URL,
+                                OVERPASS_URL,
+                            )
+                        else:
+                            discovered_df, raw_response, resolved_location = search_osm_cached(
+                                search_category,
+                                search_location,
+                                int(radius_km),
+                                int(result_limit),
+                                OSM_CONTACT_EMAIL,
+                                NOMINATIM_URL,
+                                OVERPASS_URL,
+                            )
+                        platform = DataPlatform(Path(__file__).parent)
+                        import_report = platform.import_dataframe(
+                            discovered_df,
+                            source_name=(
+                                f"openstreetmap_overpass: {search_category}, {resolved_location}"
+                            ),
+                            raw_payload=raw_response,
+                        )
+
+                    set_current_leads(
+                        import_report["valid_records"],
+                        append=append_discovered,
+                    )
+                    st.session_state.last_import_report = import_report
+
+                    report_col1, report_col2, report_col3, report_col4 = st.columns(4)
+                    report_col1.metric("Rows received", import_report["received"])
+                    report_col2.metric("Accepted", import_report["accepted"])
+                    report_col3.metric("Rejected", import_report["rejected"])
+                    report_col4.metric("Duplicates", import_report["duplicates"])
+                    if st.session_state.leads_df.empty:
+                        st.info(f"No named businesses found in {resolved_location}.")
+                    else:
+                        st.success(
+                            f"Current list: {len(st.session_state.leads_df)} records. "
+                            f"Latest search area: {resolved_location}."
+                        )
+                        st.caption(
+                            "Records are source-discovered, not independently verified. "
+                            "Missing fields remain unknown."
+                        )
+                        st.dataframe(
+                            st.session_state.leads_df,
+                            use_container_width=True,
+                            hide_index=True,
+                        )
+                except (OSMDiscoveryError, ValueError, OSError) as e:
+                    st.error(f"Online search failed: {e}")
 
     with tab_upload:
-        st.markdown("Upload a CSV or Excel file with your leads. Required columns: **business_name**, **website**, **category**, **location**")
-        append_uploaded = st.checkbox(
-            "Add imported rows to the current lead list",
-            value=True,
-        )
-        uploaded_file = st.file_uploader(
-            "Choose a file",
-            type=["csv", "xlsx", "xls"],
-            help="CSV should have columns: business_name, website, category, location, phone, email"
-        )
+        with st.container(border=True):
+            st.markdown("Upload a CSV or Excel file with leads. Required columns: **business_name**, **website**, **category**, **location**")
+            append_uploaded = st.checkbox(
+                "Add imported rows to the current lead list",
+                value=True,
+            )
+            uploaded_file = st.file_uploader(
+                "Choose a file",
+                type=["csv", "xlsx", "xls"],
+                help="CSV should have columns: business_name, website, category, location, phone, email"
+            )
 
-        if uploaded_file is not None:
-            try:
-                # Save uploaded file temporarily
-                platform = DataPlatform(Path(__file__).parent)
-                temp_path = platform.data_dir / uploaded_file.name
-                temp_path.write_bytes(uploaded_file.read())
-                import_report = platform.import_file(temp_path)
-                set_current_leads(
-                    import_report["valid_records"],
-                    append=append_uploaded,
-                )
-                st.session_state.last_import_report = import_report
-                st.success(f"Loaded {len(st.session_state.leads_df)} leads successfully!")
-                st.caption(
-                    "Imported records are discovered from the uploaded file and remain "
-                    "unverified unless independently checked."
-                )
-                report_col1, report_col2, report_col3, report_col4 = st.columns(4)
-                report_col1.metric("Rows received", import_report["received"])
-                report_col2.metric("Accepted", import_report["accepted"])
-                report_col3.metric("Rejected", import_report["rejected"])
-                report_col4.metric("Duplicates", import_report["duplicates"])
-                if import_report["rejected"]:
-                    rejection_details = platform.get_import_report(import_report["run_id"])
-                    with st.expander("View rejected rows"):
-                        st.dataframe(
-                            pd.DataFrame(rejection_details["rejections"]),
-                            use_container_width=True,
-                        )
-                st.dataframe(st.session_state.leads_df.head(10), use_container_width=True)
-            except Exception as e:
-                st.error(f"Error loading file: {str(e)}")
+            if uploaded_file is not None:
+                try:
+                    platform = DataPlatform(Path(__file__).parent)
+                    temp_path = platform.data_dir / uploaded_file.name
+                    temp_path.write_bytes(uploaded_file.read())
+                    import_report = platform.import_file(temp_path)
+                    set_current_leads(
+                        import_report["valid_records"],
+                        append=append_uploaded,
+                    )
+                    st.session_state.last_import_report = import_report
+                    st.success(f"Loaded {len(st.session_state.leads_df)} leads successfully!")
+                    st.caption(
+                        "Imported records are discovered from the uploaded file and remain "
+                        "unverified unless independently checked."
+                    )
+                    report_col1, report_col2, report_col3, report_col4 = st.columns(4)
+                    report_col1.metric("Rows received", import_report["received"])
+                    report_col2.metric("Accepted", import_report["accepted"])
+                    report_col3.metric("Rejected", import_report["rejected"])
+                    report_col4.metric("Duplicates", import_report["duplicates"])
+                    if import_report["rejected"]:
+                        rejection_details = platform.get_import_report(import_report["run_id"])
+                        with st.expander("View rejected rows"):
+                            st.dataframe(
+                                pd.DataFrame(rejection_details["rejections"]),
+                                use_container_width=True,
+                            )
+                    st.dataframe(st.session_state.leads_df.head(10), use_container_width=True)
+                except Exception as e:
+                    st.error(f"Error loading file: {str(e)}")
 
     with tab_sample:
-        st.markdown("Load sample data to test the system. These are fictional businesses for demonstration.")
-        if st.button("Load Sample Data", type="primary", icon=":material/science:"):
-            st.session_state.leads_df = create_sample_leads()
-            st.session_state.last_import_report = None
-            st.session_state.analyzed_leads = []
-            st.session_state.scored_leads = []
-            st.session_state.outreach_generated = False
-            st.session_state.outreach_selection = None
-            st.success(f"Loaded {len(st.session_state.leads_df)} sample leads!")
-            st.dataframe(st.session_state.leads_df, use_container_width=True)
+        with st.container(border=True):
+            st.markdown("Load fictional businesses to explore the workflow without importing real data.")
+            if st.button("Load Sample Data", type="primary", icon=":material/science:"):
+                st.session_state.leads_df = create_sample_leads()
+                st.session_state.last_import_report = None
+                st.session_state.analyzed_leads = []
+                st.session_state.scored_leads = []
+                st.session_state.outreach_generated = False
+                st.session_state.outreach_selection = None
+                st.success(f"Loaded {len(st.session_state.leads_df)} sample leads!")
+                st.dataframe(st.session_state.leads_df, use_container_width=True)
 
     with tab_manual:
-        st.markdown("Add leads one by one. Each lead will be added to the current list.")
-        with st.form("manual_lead"):
-            col1, col2 = st.columns(2)
-            with col1:
-                name = st.text_input("Business Name *")
-                website = st.text_input("Website URL")
-                category = st.text_input("Category *", placeholder="e.g., school, clinic, restaurant")
-            with col2:
-                location = st.text_input("Location *")
-                county_choice = st.selectbox("County (optional)", ["Not specified", *KENYAN_COUNTIES])
-                phone = st.text_input("Phone")
-                email = st.text_input("Email")
+        with st.container(border=True):
+            st.markdown("Add a lead manually. It will be added to your current list.")
+            with st.form("manual_lead"):
+                col1, col2 = st.columns(2)
+                with col1:
+                    name = st.text_input("Business Name *")
+                    website = st.text_input("Website URL")
+                    category = st.text_input("Category *", placeholder="e.g., school, clinic, restaurant")
+                with col2:
+                    location = st.text_input("Location *")
+                    county_choice = st.selectbox("County (optional)", ["Not specified", *KENYAN_COUNTIES])
+                    phone = st.text_input("Phone")
+                    email = st.text_input("Email")
 
-            submitted = st.form_submit_button(
-                "Add Lead",
-                type="primary",
-                icon=":material/add:",
-            )
-            if submitted:
-                if name and category and location:
-                    new_lead = pd.DataFrame([{
-                        "business_name": name,
-                        "website": website,
-                        "category": category,
-                        "location": location,
-                        "county": "" if county_choice == "Not specified" else county_choice,
-                        "phone": phone,
-                        "email": email,
-                        "rating": "",
-                        "review_count": "",
-                        "address": "",
-                        "google_business_url": "",
-                        "source_name": "Manual entry",
-                        "discovery_status": "unverified",
-                        "verification_status": "unverified",
-                        "website_verification_status": "unverified",
-                    }])
-                    set_current_leads(new_lead.to_dict("records"), append=True)
-                    st.session_state.last_import_report = None
-                    st.success(f"Added '{name}' to your leads!")
-                else:
-                    st.error("Please fill in all required fields (marked with *)")
+                submitted = st.form_submit_button(
+                    "Add Lead",
+                    type="primary",
+                    icon=":material/add:",
+                )
+                if submitted:
+                    if name and category and location:
+                        new_lead = pd.DataFrame([{
+                            "business_name": name,
+                            "website": website,
+                            "category": category,
+                            "location": location,
+                            "county": "" if county_choice == "Not specified" else county_choice,
+                            "phone": phone,
+                            "email": email,
+                            "rating": "",
+                            "review_count": "",
+                            "address": "",
+                            "google_business_url": "",
+                            "source_name": "Manual entry",
+                            "discovery_status": "unverified",
+                            "verification_status": "unverified",
+                            "website_verification_status": "unverified",
+                        }])
+                        set_current_leads(new_lead.to_dict("records"), append=True)
+                        st.session_state.last_import_report = None
+                        st.success(f"Added '{name}' to your leads!")
+                    else:
+                        st.error("Please fill in all required fields (marked with *)")
 
     # Show current leads
     if st.session_state.leads_df is not None and len(st.session_state.leads_df) > 0:
@@ -838,13 +868,22 @@ elif st.session_state.current_step == 3:
             )
 
         scored = st.session_state.scored_leads
+        pipeline_platform = DataPlatform(Path(__file__).parent)
+        pipeline_leads = [
+            {**lead, "lead_key": business_key(lead)}
+            for lead in scored
+        ]
+        pipeline_statuses = pipeline_platform.ensure_pipeline_leads(pipeline_leads)
+        for lead in scored:
+            lead["pipeline_status"] = pipeline_statuses[business_key(lead)]
+
         total = len(scored)
         hot = sum(1 for l in scored if l.get("urgency") == "hot")
         avg_score = sum(l.get("score", 0) for l in scored) / total if total > 0 else 0
         no_website_listed = sum(1 for lead in scored if not lead.get("website"))
         import_report = st.session_state.last_import_report or {}
         report_delta = (
-            f"+{import_report.get('accepted', 0)} accepted / "
+            f"+{import_report.get('accepted', 0)} import accepted / "
             f"-{import_report.get('rejected', 0)} rejected"
             if import_report
             else None
@@ -882,7 +921,7 @@ elif st.session_state.current_step == 3:
         )
         st.markdown("### :material/filter_list: Filter Leads")
         categories = sorted({str(lead.get("category") or "") for lead in scored if lead.get("category")})
-        filter_col1, filter_col2, filter_col3, filter_col4 = st.columns(4)
+        filter_col1, filter_col2, filter_col3, filter_col4, filter_col5 = st.columns(5)
         with filter_col1:
             min_score = st.slider("Minimum Score", 0, 100, 0)
         with filter_col2:
@@ -903,6 +942,12 @@ elif st.session_state.current_step == 3:
                 ["County not recorded", *KENYAN_COUNTIES],
                 default=["County not recorded", *KENYAN_COUNTIES],
             )
+        with filter_col5:
+            pipeline_status_filter = st.multiselect(
+                "Pipeline stage",
+                PIPELINE_STATUSES,
+                default=list(PIPELINE_STATUSES),
+            )
 
         filtered = [
             l for l in scored
@@ -910,6 +955,7 @@ elif st.session_state.current_step == 3:
             and l.get("urgency") in urgency_filter
             and l.get("category") in category_filter
             and (l.get("county") or "County not recorded") in county_filter
+            and l.get("pipeline_status", "New") in pipeline_status_filter
         ]
         filtered.sort(key=lambda x: x.get("score", 0), reverse=True)
 
@@ -921,6 +967,7 @@ elif st.session_state.current_step == 3:
                     "Industry": lead.get("category", ""),
                     "County": lead.get("county") or "Not recorded",
                     "Location": lead.get("location", ""),
+                    "Pipeline stage": lead.get("pipeline_status", "New"),
                     "Opportunity score": lead.get("score", 0),
                     "Website": lead.get("website", ""),
                     "Lead key": lead_identity(lead),
@@ -966,6 +1013,33 @@ elif st.session_state.current_step == 3:
                     ),
                     content=selected_lead.get("location") or "Location not recorded",
                 )
+                selected_pipeline_key = business_key(selected_lead)
+                current_pipeline_status = pipeline_statuses[selected_pipeline_key]
+                with st.form(f"pipeline-status-{selected_pipeline_key}"):
+                    selected_pipeline_status = st.selectbox(
+                        "Pipeline stage",
+                        PIPELINE_STATUSES,
+                        index=PIPELINE_STATUSES.index(current_pipeline_status),
+                        help=(
+                            "Accepted means the client accepted your proposal. "
+                            "In progress means project work has started."
+                        ),
+                    )
+                    status_saved = st.form_submit_button(
+                        "Save pipeline status",
+                        icon=":material/save:",
+                    )
+                    if status_saved:
+                        pipeline_platform.update_pipeline_status(
+                            {
+                                **selected_lead,
+                                "lead_key": selected_pipeline_key,
+                            },
+                            selected_pipeline_status,
+                        )
+                        pipeline_statuses[selected_pipeline_key] = selected_pipeline_status
+                        selected_lead["pipeline_status"] = selected_pipeline_status
+                        st.success("Pipeline status saved.")
                 ui.badge(
                     f"Discovery: {selected_lead.get('discovery_status', 'unverified')}"
                 )
@@ -1242,9 +1316,96 @@ elif st.session_state.current_step == 5:
             st.session_state.current_step = 4
             st.rerun()
 
-    st.markdown("### Recent import history")
+    st.markdown("### Pipeline analytics")
     try:
-        history = DataPlatform(Path(__file__).parent).list_import_runs(limit=20)
+        pipeline_platform = DataPlatform(Path(__file__).parent)
+        pipeline_records = pipeline_platform.list_pipeline_leads(limit=200)
+        st.caption(
+            "Update a lead's stage in the table or Lead Triage. Showing up to 200 "
+            "most recently updated leads."
+        )
+        if pipeline_records:
+            stage_filter = st.multiselect(
+                "Show pipeline stages",
+                PIPELINE_STATUSES,
+                default=list(PIPELINE_STATUSES),
+                key="pipeline_analytics_filter",
+            )
+            visible_records = [
+                record for record in pipeline_records
+                if record["status"] in stage_filter
+            ]
+            if visible_records:
+                original_statuses = {
+                    record["lead_key"]: record["status"]
+                    for record in visible_records
+                }
+                edited_records = st.data_editor(
+                    pd.DataFrame(visible_records),
+                    hide_index=True,
+                    use_container_width=True,
+                    disabled=[
+                        "lead_key",
+                        "business_name",
+                        "category",
+                        "county",
+                        "location",
+                        "phone",
+                        "email",
+                        "website",
+                        "updated_at",
+                    ],
+                    column_config={
+                        "lead_key": None,
+                        "business_name": "Business",
+                        "category": "Industry",
+                        "county": "County",
+                        "status": st.column_config.SelectboxColumn(
+                            "Pipeline stage",
+                            options=PIPELINE_STATUSES,
+                            required=True,
+                        ),
+                        "updated_at": "Last updated (UTC)",
+                    },
+                    key="pipeline_records_editor",
+                )
+                if st.button(
+                    "Save stage changes",
+                    icon=":material/save:",
+                    key="save_pipeline_changes",
+                ):
+                    changed = 0
+                    for record in edited_records.to_dict("records"):
+                        if record["status"] != original_statuses[record["lead_key"]]:
+                            pipeline_platform.update_pipeline_status(
+                                record,
+                                record["status"],
+                            )
+                            changed += 1
+                    if changed:
+                        st.success(f"Saved {changed} pipeline stage update(s).")
+                    else:
+                        st.info("No pipeline stage changes to save.")
+            else:
+                st.caption("No tracked leads match the selected stages.")
+        else:
+            st.caption("Tracked leads appear here after you review them in Lead Triage.")
+
+        status_counts = pipeline_platform.pipeline_status_counts()
+        analytics_columns = st.columns(4)
+        for index, status in enumerate(PIPELINE_STATUSES):
+            with analytics_columns[index % len(analytics_columns)]:
+                ui.metric_card(
+                    status,
+                    status_counts[status],
+                    description="Tracked leads",
+                )
+        st.caption(
+            "Counts include leads first reviewed in Lead Triage and statuses saved across sessions."
+        )
+
+        st.markdown("### Recent import history")
+        history = pipeline_platform.list_import_runs(limit=20)
         if history:
             st.dataframe(
                 pd.DataFrame(history),
@@ -1254,4 +1415,4 @@ elif st.session_state.current_step == 5:
         else:
             st.caption("No imports have been recorded yet.")
     except Exception as exc:
-        st.error(f"Could not load pipeline history: {exc}")
+        st.error(f"Could not load pipeline analytics or history: {exc}")
