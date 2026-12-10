@@ -176,6 +176,41 @@ class OSMDiscoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(OSMDiscoveryError, "HTTP 429"):
             self.client.search_businesses("school", "Nairobi")
 
+    def test_overpass_retries_gateway_error_once(self):
+        busy_response = Mock(status_code=502)
+        successful_response = Mock()
+        successful_response.status_code = 200
+        successful_response.text = '{"elements":[]}'
+        successful_response.json.return_value = {"elements": []}
+        successful_response.raise_for_status.return_value = None
+
+        with patch(
+            "modules.osm_discovery.requests.post",
+            side_effect=[busy_response, successful_response],
+        ) as mock_post, patch("modules.osm_discovery.time.sleep") as mock_sleep:
+            raw_response, payload = self.client._query_overpass("out;")
+
+        self.assertEqual(raw_response, '{"elements":[]}')
+        self.assertEqual(payload, {"elements": []})
+        self.assertEqual(mock_post.call_count, 2)
+        mock_sleep.assert_called_once_with(1)
+
+    def test_overpass_reports_persistent_gateway_error_after_retry(self):
+        busy_response = Mock(status_code=502)
+        busy_response.raise_for_status.side_effect = requests.HTTPError(
+            "bad gateway",
+            response=Mock(status_code=502),
+        )
+
+        with patch(
+            "modules.osm_discovery.requests.post",
+            return_value=busy_response,
+        ) as mock_post, patch("modules.osm_discovery.time.sleep"):
+            with self.assertRaisesRegex(OSMDiscoveryError, "HTTP 502"):
+                self.client._query_overpass("out;")
+
+        self.assertEqual(mock_post.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

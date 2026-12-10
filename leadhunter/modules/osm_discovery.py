@@ -253,23 +253,28 @@ class OSMDiscoveryClient:
         raise OSMDiscoveryError("The matched OSM boundary is not a relation or way.")
 
     def _query_overpass(self, query: str) -> tuple[str, dict]:
-        try:
-            response = requests.post(
-                self.overpass_url,
-                data={"data": query},
-                headers=self.headers,
-                timeout=(10, 60),
-            )
-            response.raise_for_status()
-        except requests.Timeout as exc:
-            raise OSMDiscoveryError(
-                "Overpass search timed out. Try a smaller radius or search again later."
-            ) from exc
-        except requests.RequestException as exc:
-            status_code = exc.response.status_code if exc.response is not None else "unavailable"
-            raise OSMDiscoveryError(
-                f"Overpass request failed (HTTP {status_code}). The public server may be busy."
-            ) from exc
+        for attempt in range(2):
+            try:
+                response = requests.post(
+                    self.overpass_url,
+                    data={"data": query},
+                    headers=self.headers,
+                    timeout=(10, 60),
+                )
+                if response.status_code in (502, 503, 504) and attempt == 0:
+                    time.sleep(1)
+                    continue
+                response.raise_for_status()
+                break
+            except requests.Timeout as exc:
+                raise OSMDiscoveryError(
+                    "Overpass search timed out. Try a smaller radius or search again later."
+                ) from exc
+            except requests.RequestException as exc:
+                status_code = exc.response.status_code if exc.response is not None else "unavailable"
+                raise OSMDiscoveryError(
+                    f"Overpass request failed (HTTP {status_code}). The public server may be busy."
+                ) from exc
 
         raw_response = response.text
         try:
