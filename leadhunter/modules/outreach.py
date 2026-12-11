@@ -183,7 +183,7 @@ def generate_outreach_messages(
                 )},
             ],
             temperature=0.7,
-            max_tokens=400,
+            max_completion_tokens=400,
         )
         whatsapp_message = whatsapp_response.choices[0].message.content.strip()
     except Exception as e:
@@ -211,7 +211,7 @@ def generate_outreach_messages(
                 )},
             ],
             temperature=0.7,
-            max_tokens=600,
+            max_completion_tokens=600,
         )
         email_content = email_response.choices[0].message.content.strip()
 

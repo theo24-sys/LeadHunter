@@ -24,7 +24,26 @@ def _get_setting(name: str, default: str = "") -> str:
 
 # ── Groq / LLM Settings ──────────────────────────────────────────────
 GROQ_API_KEY = _get_setting("GROQ_API_KEY")
-GROQ_MODEL = _get_setting("GROQ_MODEL", "llama-3.1-70b-versatile")
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+DEPRECATED_GROQ_MODELS = {
+    "llama-3.1-70b-versatile": DEFAULT_GROQ_MODEL,
+}
+
+
+def _resolve_groq_model(configured_model: str) -> tuple[str, str]:
+    model = configured_model.strip()
+    replacement = DEPRECATED_GROQ_MODELS.get(model)
+    if replacement:
+        return (
+            replacement,
+            f"Configured Groq model '{model}' is retired. Using '{replacement}' instead.",
+        )
+    return model or DEFAULT_GROQ_MODEL, ""
+
+
+GROQ_MODEL, GROQ_MODEL_MIGRATION_NOTICE = _resolve_groq_model(
+    _get_setting("GROQ_MODEL", DEFAULT_GROQ_MODEL)
+)
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 OSM_CONTACT_EMAIL = _get_setting("OSM_CONTACT_EMAIL")
 NOMINATIM_URL = _get_setting("NOMINATIM_URL", "https://nominatim.openstreetmap.org/search")
@@ -70,6 +89,8 @@ OUTREACH_TONE = _get_setting("OUTREACH_TONE", "friendly-professional")
 def validate_config() -> list[str]:
     """Return a list of missing or invalid config items."""
     issues = []
+    if GROQ_MODEL_MIGRATION_NOTICE:
+        issues.append(GROQ_MODEL_MIGRATION_NOTICE)
     if not GROQ_API_KEY:
         issues.append("GROQ_API_KEY is not configured")
     if YOUR_SERVICES == DEFAULT_YOUR_SERVICES:

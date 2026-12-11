@@ -215,8 +215,11 @@ Edit the weights in `modules/scoring.py`. Simple dictionary — change the numbe
 
 Set `GROQ_MODEL` in `.env` or your hosting provider's environment settings:
 ```env
-GROQ_MODEL=llama-3.1-70b-versatile
+GROQ_MODEL=openai/gpt-oss-20b
 ```
+
+The app automatically maps the retired `llama-3.1-70b-versatile` setting to
+`openai/gpt-oss-20b` and shows a configuration warning.
 
 ---
 
