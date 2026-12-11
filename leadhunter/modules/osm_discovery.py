@@ -223,17 +223,34 @@ class OSMDiscoveryClient:
             raise ValueError("Result limit must be between 1 and 250.")
 
     def _geocode_county_boundary(self, county: str) -> dict:
-        queries = [f"{county} County, Kenya"]
+        queries = [f"{county} County, Kenya", f"{county}, Kenya"]
         spaced_county = county.replace("-", " ")
         if spaced_county != county:
-            queries.append(f"{spaced_county} County, Kenya")
+            queries.extend((
+                f"{spaced_county} County, Kenya",
+                f"{spaced_county}, Kenya",
+            ))
+        expected_county = county.casefold().strip()
         for query in queries:
             candidates = self._geocode_candidates(query, limit=5)
             for result in candidates:
+                address = result.get("address")
+                address = address if isinstance(address, dict) else {}
+                if (
+                    address.get("country_code")
+                    and address["country_code"].casefold() != "ke"
+                ):
+                    continue
+                matched_names = {
+                    str(value).casefold().strip()
+                    for value in (result.get("name"), address.get("state"))
+                    if value
+                }
                 if (
                     (result.get("category") or result.get("class")) == "boundary"
                     and result.get("type") == "administrative"
                     and result.get("osm_type") in ("relation", "way")
+                    and expected_county in matched_names
                 ):
                     return result
         raise OSMDiscoveryError(

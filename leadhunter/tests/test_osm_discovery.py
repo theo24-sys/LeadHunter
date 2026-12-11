@@ -131,6 +131,8 @@ class OSMDiscoveryTests(unittest.TestCase):
             "type": "historic",
             "osm_type": "relation",
             "osm_id": 21282311,
+            "name": "Turkana",
+            "address": {"state": "Turkana", "country_code": "ke"},
         }
         county_boundary = {
             "category": "boundary",
@@ -138,6 +140,8 @@ class OSMDiscoveryTests(unittest.TestCase):
             "addresstype": "state",
             "osm_type": "relation",
             "osm_id": 3495564,
+            "name": "Turkana",
+            "address": {"state": "Turkana", "country_code": "ke"},
         }
 
         with patch.object(
@@ -149,6 +153,56 @@ class OSMDiscoveryTests(unittest.TestCase):
 
         self.assertIs(matched_boundary, county_boundary)
         self.assertEqual(self.client._area_id(matched_boundary), 3_603_495_564)
+
+    def test_county_geocoder_falls_back_to_county_name_query(self):
+        unrelated_boundary = {
+            "category": "boundary",
+            "type": "administrative",
+            "osm_type": "relation",
+            "osm_id": 1234,
+            "name": "Baringo",
+            "address": {"state": "Baringo", "country_code": "ke"},
+        }
+        nakuru_boundary = {
+            "category": "boundary",
+            "type": "administrative",
+            "addresstype": "state",
+            "osm_type": "relation",
+            "osm_id": 14649082,
+            "name": "Nakuru",
+            "address": {"state": "Nakuru", "country_code": "ke"},
+        }
+
+        with patch.object(
+            self.client,
+            "_geocode_candidates",
+            side_effect=[[unrelated_boundary], [nakuru_boundary]],
+        ) as geocode:
+            matched_boundary = self.client._geocode_county_boundary("Nakuru")
+
+        self.assertIs(matched_boundary, nakuru_boundary)
+        self.assertEqual(
+            [call.args[0] for call in geocode.call_args_list],
+            ["Nakuru County, Kenya", "Nakuru, Kenya"],
+        )
+
+    def test_county_geocoder_does_not_accept_a_different_county_boundary(self):
+        unrelated_boundary = {
+            "category": "boundary",
+            "type": "administrative",
+            "osm_type": "relation",
+            "osm_id": 1234,
+            "name": "Baringo",
+            "address": {"state": "Baringo", "country_code": "ke"},
+        }
+
+        with patch.object(
+            self.client,
+            "_geocode_candidates",
+            return_value=[unrelated_boundary],
+        ):
+            with self.assertRaisesRegex(OSMDiscoveryError, "Nakuru County"):
+                self.client._geocode_county_boundary("Nakuru")
 
     def test_nationwide_county_list_contains_47_unique_counties(self):
         self.assertEqual(len(KENYAN_COUNTIES), 47)
