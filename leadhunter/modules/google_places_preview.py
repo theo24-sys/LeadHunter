@@ -24,7 +24,7 @@ class GooglePlacesPreviewClient:
         query = query.strip()
         if not self.api_key:
             raise GooglePlacesPreviewError(
-                "Set GOOGLE_MAPS_DEMO_API_KEY in .env or Streamlit secrets to use the preview."
+                "Set GOOGLE_MAPS_API_KEY in .env or Streamlit secrets to use the preview."
             )
         if not query:
             raise ValueError("Enter a business category and location.")

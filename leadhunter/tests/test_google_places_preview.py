@@ -43,7 +43,7 @@ class GooglePlacesPreviewTests(unittest.TestCase):
         self.assertNotIn("id", results[0])
 
     def test_search_requires_key_query_and_bounded_result_limit(self):
-        with self.assertRaisesRegex(GooglePlacesPreviewError, "GOOGLE_MAPS_DEMO_API_KEY"):
+        with self.assertRaisesRegex(GooglePlacesPreviewError, "GOOGLE_MAPS_API_KEY"):
             GooglePlacesPreviewClient("").search_text("cafes in Nairobi")
         with self.assertRaisesRegex(ValueError, "category and location"):
             self.client.search_text(" ")

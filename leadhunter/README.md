@@ -67,7 +67,7 @@ Set `GROQ_API_KEY` to a new key from the [Groq Console](https://console.groq.com
 
 Leave `DATABASE_URL` blank for local SQLite. Optional Supabase setup is described below. `OSM_CONTACT_EMAIL` is recommended for identifying Nominatim requests; online OSM discovery itself does not require an API key.
 
-For a temporary Google Places search preview, set `GOOGLE_MAPS_DEMO_API_KEY` in `.env` to a [Google Maps Demo Key](https://developers.google.com/maps/billing-and-pricing/demo-key-setup). It does not require billing information and currently allows 100 requests per day, but it is for testing/prototyping only. The preview is capped at 20 results and is not saved, scored, imported, or exported. Follow [Google Places policies](https://developers.google.com/maps/documentation/places/web-service/policies); use OpenStreetMap for saved LeadHunter records.
+For a temporary Google Places search preview, enable Places API (New) and set `GOOGLE_MAPS_API_KEY` in `.env` using a key from [Google Maps Platform Credentials](https://console.cloud.google.com/google/maps-apis/credentials). Restrict the key to Places API (New). Usage-based charges may apply after any applicable free allowance; check your project's quotas and current [pricing](https://developers.google.com/maps/billing-and-pricing/pricing). The preview is capped at 20 results and is not saved, scored, imported, or exported. Follow [Google Places policies](https://developers.google.com/maps/documentation/places/web-service/policies); use OpenStreetMap for saved LeadHunter records. Existing `.env` files using `GOOGLE_MAPS_DEMO_API_KEY` remain supported as a fallback.
 
 Run the app from the project folder:
 
@@ -88,7 +88,7 @@ Online discovery supports county-wide searches in any of Kenya's 47 counties, or
 The first dashboard step provides these input options:
 
 - **Search online** by category (including all mapped businesses) and county, or around a town, using OpenStreetMap/Overpass
-- **Preview Google Places** results temporarily with a Google Maps Demo Key; these are not added to saved leads
+- **Preview Google Places** results temporarily with a Google Maps Platform API key; these are not added to saved leads
 - **Upload a CSV/Excel file** with business names, websites, phone numbers, emails, categories, and locations
 - **Use the built-in sample data** to test the system first
 - **Add a business manually** in the dashboard

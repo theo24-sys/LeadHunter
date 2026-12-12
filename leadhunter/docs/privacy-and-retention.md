@@ -2,7 +2,7 @@
 
 LeadHunter stores pipeline records in local SQLite by default, or in PostgreSQL when `DATABASE_URL` is configured. Raw input files and exports remain in the local `data/` directory. Keep local data out of Git and restrict access to the machine.
 
-The optional Google Places Demo preview is separate from the lead pipeline. Its response is displayed for the current request only; it is not cached, persisted, analyzed, or exported. Keep Google Maps attribution visible and comply with the [Places API policies](https://developers.google.com/maps/documentation/places/web-service/policies). Google Demo Keys are for testing and prototyping and have a daily request limit.
+The optional Google Places preview is separate from the lead pipeline. Its response is displayed for the current request only; it is not cached, persisted, analyzed, or exported. Keep Google Maps attribution visible and comply with the [Places API policies](https://developers.google.com/maps/documentation/places/web-service/policies). Usage-based charges may apply; monitor project quotas and pricing.
 
 Before using real prospect data:
 

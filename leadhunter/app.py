@@ -21,7 +21,7 @@ from modules.config import (
     OSM_CONTACT_EMAIL,
     NOMINATIM_URL,
     OVERPASS_URL,
-    GOOGLE_MAPS_DEMO_API_KEY,
+    GOOGLE_MAPS_API_KEY,
 )
 from modules.lead_finder import create_sample_leads
 from modules.website_analyzer import analyze_all_leads
@@ -567,15 +567,15 @@ if st.session_state.current_step == 1:
             )
             discovery_source = st.radio(
                 "Search provider",
-                ["OpenStreetMap", "Google Maps Demo preview"],
+                ["OpenStreetMap", "Google Maps Places preview"],
                 horizontal=True,
             )
-            google_preview = discovery_source == "Google Maps Demo preview"
+            google_preview = discovery_source == "Google Maps Places preview"
 
             if google_preview:
                 st.caption(
                     "Preview results are not saved, scored, imported, or exported. "
-                    "A Google Maps Demo Key allows up to 100 requests per day for testing; "
+                    "Usage-based charges may apply under your Google Maps project; "
                     "Google Maps attribution is shown with the results."
                 )
             else:
@@ -677,7 +677,7 @@ if st.session_state.current_step == 1:
                         query = f"{category_query} in {search_area}, Kenya"
                         with st.spinner("Searching Google Places..."):
                             places = GooglePlacesPreviewClient(
-                                GOOGLE_MAPS_DEMO_API_KEY
+                                GOOGLE_MAPS_API_KEY
                             ).search_text(query, int(result_limit))
                         if places:
                             st.caption("Google Maps")
