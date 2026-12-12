@@ -182,6 +182,43 @@ def normalize_dataframe(df: pd.DataFrame) -> pd.DataFrame:
         for col in df.columns
     ]
 
+    if "business_name" not in df and "name" in df:
+        df["business_name"] = df["name"]
+    if "website" not in df:
+        df["website"] = ""
+    if "category" not in df:
+        for candidate in ("fsq_category_labels", "fsq_category_ids", "basic_category"):
+            if candidate in df:
+                df["category"] = df[candidate].map(_join_values)
+                break
+    if "location" not in df:
+        location_columns = [
+            column
+            for column in ("address", "locality", "region", "postcode", "country")
+            if column in df
+        ]
+        if location_columns:
+            df["location"] = df[location_columns].apply(
+                lambda row: ", ".join(
+                    dict.fromkeys(
+                        value
+                        for item in row
+                        if (value := _join_values(item))
+                    )
+                ),
+                axis=1,
+            )
+    if "phone" not in df and "tel" in df:
+        df["phone"] = df["tel"]
+    if "source_id" not in df and "fsq_place_id" in df:
+        df["source_id"] = df["fsq_place_id"]
+    if "fsq_place_id" in df and "source_name" not in df:
+        df["source_name"] = "Foursquare OS Places"
+    if "fsq_place_id" in df and "source_url" not in df:
+        df["source_url"] = (
+            "https://docs.foursquare.com/data-products/docs/access-fsq-os-places"
+        )
+
     missing = [column for column in REQUIRED_COLUMNS if column not in df.columns]
     if missing:
         raise ValueError(f"Missing required columns: {missing}.")
@@ -202,6 +239,16 @@ def normalize_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     df["phone"] = df["phone"].map(normalize_phone)
     df["email"] = df["email"].map(normalize_email)
     return df
+
+
+def _join_values(value: object) -> str:
+    if value is None:
+        return ""
+    if hasattr(value, "tolist") and not isinstance(value, (str, bytes)):
+        value = value.tolist()
+    if isinstance(value, (list, tuple, set)):
+        return ", ".join(text for item in value if (text := normalize_text(item)))
+    return normalize_text(value)
 
 
 def validate_row(row: dict) -> list[str]:
@@ -259,7 +306,7 @@ def business_key(row: dict) -> str:
 
 
 def reconcile_source_records(df: pd.DataFrame) -> pd.DataFrame:
-    """Deduplicate repeated OSM objects and flag cross-source field conflicts."""
+    """Deduplicate repeated source records and flag cross-source conflicts."""
     if df.empty:
         return df.copy()
 
@@ -348,6 +395,8 @@ def row_json(row: dict) -> str:
     for key, value in row.items():
         if value is None or (isinstance(value, float) and pd.isna(value)):
             clean[key] = None
+        elif hasattr(value, "tolist") and not isinstance(value, (str, bytes)):
+            clean[key] = value.tolist()
         elif hasattr(value, "item"):
             clean[key] = value.item()
         else:
@@ -437,8 +486,8 @@ class DataPlatform:
         path = Path(file_path)
         if not path.exists():
             raise FileNotFoundError(path)
-        if path.suffix.lower() not in (".csv", ".xlsx", ".xls"):
-            raise ValueError("Unsupported file format. Use CSV or Excel.")
+        if path.suffix.lower() not in (".csv", ".xlsx", ".xls", ".parquet"):
+            raise ValueError("Unsupported file format. Use CSV, Excel, or Parquet.")
 
         raw_bytes = path.read_bytes()
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -449,6 +498,8 @@ class DataPlatform:
             df = pd.read_csv(path, encoding="utf-8-sig")
         elif path.suffix.lower() in (".xlsx", ".xls"):
             df = pd.read_excel(path)
+        elif path.suffix.lower() == ".parquet":
+            df = pd.read_parquet(path)
 
         source_hash = hashlib.sha256(raw_bytes).hexdigest()
         return self._import_dataframe(df, path.name, source_hash, raw_path)

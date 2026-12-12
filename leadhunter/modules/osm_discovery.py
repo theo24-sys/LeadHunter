@@ -213,6 +213,18 @@ class OSMDiscoveryClient:
             f"{county} County, Kenya",
         )
 
+    def resolve_location(self, location: str) -> dict:
+        return self._geocode(location.strip())
+
+    def resolve_county_boundary(
+        self,
+        county: str,
+        include_geometry: bool = False,
+    ) -> dict:
+        if county not in KENYAN_COUNTIES:
+            raise ValueError("Select one of Kenya's 47 counties.")
+        return self._geocode_county_boundary(county, include_geometry)
+
     @staticmethod
     def _validate_search(category: str, location: str, limit: int) -> None:
         if category != ALL_BUSINESSES_CATEGORY and category not in CATEGORY_TAGS:
@@ -222,7 +234,11 @@ class OSMDiscoveryClient:
         if not 1 <= limit <= 250:
             raise ValueError("Result limit must be between 1 and 250.")
 
-    def _geocode_county_boundary(self, county: str) -> dict:
+    def _geocode_county_boundary(
+        self,
+        county: str,
+        include_geometry: bool = False,
+    ) -> dict:
         queries = [f"{county} County, Kenya", f"{county}, Kenya"]
         spaced_county = county.replace("-", " ")
         if spaced_county != county:
@@ -232,7 +248,11 @@ class OSMDiscoveryClient:
             ))
         expected_county = county.casefold().strip()
         for query in queries:
-            candidates = self._geocode_candidates(query, limit=5)
+            candidates = self._geocode_candidates(
+                query,
+                limit=5,
+                include_geometry=include_geometry,
+            )
             for result in candidates:
                 address = result.get("address")
                 address = address if isinstance(address, dict) else {}
@@ -340,11 +360,21 @@ class OSMDiscoveryClient:
             )
         return results[0]
 
-    def _geocode_candidates(self, location: str, limit: int) -> list[dict]:
+    def _geocode_candidates(
+        self,
+        location: str,
+        limit: int,
+        include_geometry: bool = False,
+    ) -> list[dict]:
         global _LAST_GEOCODE_STARTED
 
         with _GEOCODE_LOCK:
-            cache_key = (self.nominatim_url, location.casefold().strip(), limit)
+            cache_key = (
+                self.nominatim_url,
+                location.casefold().strip(),
+                limit,
+                include_geometry,
+            )
             cached = _GEOCODE_CACHE.get(cache_key)
             if cached is not None:
                 return [item.copy() for item in cached]
@@ -355,14 +385,17 @@ class OSMDiscoveryClient:
             _LAST_GEOCODE_STARTED = time.monotonic()
 
             try:
+                params = {
+                    "q": location,
+                    "format": "jsonv2",
+                    "limit": limit,
+                    "addressdetails": 1,
+                }
+                if include_geometry:
+                    params["polygon_geojson"] = 1
                 response = requests.get(
                     self.nominatim_url,
-                    params={
-                        "q": location,
-                        "format": "jsonv2",
-                        "limit": limit,
-                        "addressdetails": 1,
-                    },
+                    params=params,
                     headers=self.headers,
                     timeout=(5, 15),
                 )

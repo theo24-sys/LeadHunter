@@ -8,6 +8,7 @@ import streamlit as st
 import streamlit_shadcn_ui as ui
 import pandas as pd
 from pathlib import Path
+import sys
 import time
 
 # Import modules
@@ -44,6 +45,19 @@ from modules.google_places_preview import (
     GooglePlacesPreviewClient,
     GooglePlacesPreviewError,
 )
+if sys.version_info >= (3, 11):
+    from modules.overture_discovery import (
+        OvertureDiscoveryClient,
+        OvertureDiscoveryError,
+    )
+
+    OVERTURE_AVAILABLE = True
+else:
+    OVERTURE_AVAILABLE = False
+
+    class OvertureDiscoveryError(RuntimeError):
+        pass
+
 from modules.kenya import KENYAN_COUNTIES
 
 NAVIGATION_STEPS = (
@@ -105,10 +119,52 @@ def search_osm_county_cached(
     return client.search_county(category, county, result_limit)
 
 
+@st.cache_data(ttl=24 * 60 * 60, max_entries=64)
+def search_overture_cached(
+    category,
+    location,
+    radius_km,
+    result_limit,
+    contact_email,
+    nominatim_url,
+):
+    geocoder = OSMDiscoveryClient(
+        contact_email=contact_email,
+        nominatim_url=nominatim_url,
+    )
+    return OvertureDiscoveryClient(geocoder).search_businesses(
+        category, location, radius_km, result_limit
+    )
+
+
+@st.cache_data(ttl=24 * 60 * 60, max_entries=64)
+def search_overture_county_cached(
+    category,
+    county,
+    result_limit,
+    contact_email,
+    nominatim_url,
+):
+    geocoder = OSMDiscoveryClient(
+        contact_email=contact_email,
+        nominatim_url=nominatim_url,
+    )
+    return OvertureDiscoveryClient(geocoder).search_county(
+        category, county, result_limit
+    )
+
+
 def lead_identity(lead):
     source_id = lead.get("source_id")
     if source_id:
-        return f"osm:{source_id}"
+        source_name = str(lead.get("source_name") or "").casefold()
+        if "overture" in source_name:
+            provider = "overture"
+        elif "foursquare" in source_name or "fsq" in source_name:
+            provider = "foursquare"
+        else:
+            provider = "osm"
+        return f"{provider}:{source_id}"
     return "|".join(
         str(lead.get(field) or "")
         for field in ("business_name", "county", "location", "category")
@@ -554,7 +610,7 @@ if st.session_state.current_step == 1:
 
     tab_search, tab_upload, tab_sample, tab_manual = st.tabs([
         "Search online",
-        "Upload CSV/Excel",
+        "Upload CSV/Excel/Parquet",
         "Sample data",
         "Add manually",
     ])
@@ -562,15 +618,22 @@ if st.session_state.current_step == 1:
     with tab_search:
         with st.container(border=True):
             st.caption(
-                "Search businesses by industry and location. OpenStreetMap results can be "
+                "Search one provider at a time. OpenStreetMap and Overture results can be "
                 "added to your leads; Google Places is a temporary preview only."
             )
             discovery_source = st.radio(
                 "Search provider",
-                ["OpenStreetMap", "Google Maps Places preview"],
+                (
+                    ["OpenStreetMap", "Overture Maps"]
+                    if OVERTURE_AVAILABLE
+                    else ["OpenStreetMap"]
+                ) + ["Google Maps Places preview"],
                 horizontal=True,
             )
             google_preview = discovery_source == "Google Maps Places preview"
+            overture_search = discovery_source == "Overture Maps"
+            if not OVERTURE_AVAILABLE:
+                st.caption("Overture search requires Python 3.11 or later.")
 
             if google_preview:
                 st.caption(
@@ -578,6 +641,21 @@ if st.session_state.current_step == 1:
                     "Usage-based charges may apply under your Google Maps project; "
                     "Google Maps attribution is shown with the results."
                 )
+            elif overture_search:
+                st.caption(
+                    "Overture data is downloaded for the selected area and saved as leads. "
+                    "Coverage and upstream attribution requirements vary by included source."
+                )
+                with st.expander("Overture coverage & attribution"):
+                    st.caption(
+                        "County searches are capped at 250 records; town searches use a "
+                        "radius of up to 10 km. Results are not an exhaustive census."
+                    )
+                    st.caption(
+                        "Source: [Overture Maps Foundation](https://overturemaps.org/). "
+                        "Review [Overture attribution guidance]"
+                        "(https://docs.overturemaps.org/attribution/) before reusing data."
+                    )
             else:
                 with st.expander("Data coverage & OpenStreetMap notes"):
                     st.caption(
@@ -658,7 +736,13 @@ if st.session_state.current_step == 1:
                             value=25,
                         )
                 search_submitted = st.form_submit_button(
-                    "Preview Google Places" if google_preview else "Search OpenStreetMap",
+                    (
+                        "Preview Google Places"
+                        if google_preview
+                        else "Search Overture Maps"
+                        if overture_search
+                        else "Search OpenStreetMap"
+                    ),
                     type="primary",
                     icon=":material/search:",
                 )
@@ -700,8 +784,28 @@ if st.session_state.current_step == 1:
                             if search_mode == "County-wide"
                             else search_location
                         )
-                        with st.spinner(f"Searching OpenStreetMap for {search_area}..."):
-                            if search_mode == "County-wide":
+                        provider_name = (
+                            "Overture Maps" if overture_search else "OpenStreetMap"
+                        )
+                        with st.spinner(f"Searching {provider_name} for {search_area}..."):
+                            if overture_search and search_mode == "County-wide":
+                                discovered_df, raw_response, resolved_location = search_overture_county_cached(
+                                    search_category,
+                                    search_county,
+                                    int(result_limit),
+                                    OSM_CONTACT_EMAIL,
+                                    NOMINATIM_URL,
+                                )
+                            elif overture_search:
+                                discovered_df, raw_response, resolved_location = search_overture_cached(
+                                    search_category,
+                                    search_location,
+                                    int(radius_km),
+                                    int(result_limit),
+                                    OSM_CONTACT_EMAIL,
+                                    NOMINATIM_URL,
+                                )
+                            elif search_mode == "County-wide":
                                 discovered_df, raw_response, resolved_location = search_osm_county_cached(
                                     search_category,
                                     search_county,
@@ -724,7 +828,8 @@ if st.session_state.current_step == 1:
                             import_report = platform.import_dataframe(
                                 discovered_df,
                                 source_name=(
-                                    f"openstreetmap_overpass: {search_category}, {resolved_location}"
+                                    f"{'overture_maps' if overture_search else 'openstreetmap_overpass'}: "
+                                    f"{search_category}, {resolved_location}"
                                 ),
                                 raw_payload=raw_response,
                             )
@@ -759,6 +864,7 @@ if st.session_state.current_step == 1:
                 except (
                     GooglePlacesPreviewError,
                     OSMDiscoveryError,
+                    OvertureDiscoveryError,
                     ValueError,
                     OSError,
                 ) as e:
@@ -766,15 +872,24 @@ if st.session_state.current_step == 1:
 
     with tab_upload:
         with st.container(border=True):
-            st.markdown("Upload a CSV or Excel file with leads. Required columns: **business_name**, **website**, **category**, **location**")
+            st.markdown(
+                "Upload CSV, Excel, or Parquet leads. Foursquare OS Places exports are "
+                "supported (name, category labels, address/locality, and `fsq_place_id` "
+                "are mapped automatically). Business name, category, and location are "
+                "required; websites are optional."
+            )
             append_uploaded = st.checkbox(
                 "Add imported rows to the current lead list",
                 value=True,
             )
             uploaded_file = st.file_uploader(
                 "Choose a file",
-                type=["csv", "xlsx", "xls"],
-                help="CSV should have columns: business_name, website, category, location, phone, email"
+                type=["csv", "xlsx", "xls", "parquet"],
+                help=(
+                    "Generic files should include business_name, category, and location. "
+                    "Foursquare extracts may use name, fsq_category_labels, locality, "
+                    "fsq_place_id, tel, and website."
+                )
             )
 
             if uploaded_file is not None:

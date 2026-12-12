@@ -6,7 +6,7 @@ LeadHunter is a Streamlit app for discovering businesses across Kenya, reviewing
 
 ## What It Does
 
-1. **Discovers businesses** with user-triggered OpenStreetMap/Overpass searches, offers an optional temporary Google Places preview, and accepts CSV/Excel and manual entries.
+1. **Discovers businesses** with user-triggered OpenStreetMap/Overpass or Overture Maps searches, offers an optional temporary Google Places preview, and accepts CSV/Excel/Parquet and manual entries.
 2. **Validates and normalizes imports**, tracks accepted/rejected/duplicate rows, and stores raw inputs locally.
 3. **Checks public websites** using bounded HTTP requests and extracts factual signals.
 4. **Uses Groq AI** only to explain observed website evidence and suggest configured services; deterministic page signals drive the explainable score.
@@ -20,8 +20,8 @@ LeadHunter is a Streamlit app for discovering businesses across Kenya, reviewing
 
 | Component | Tool | Why |
 |-----------|------|-----|
-| Lead Discovery | OpenStreetMap / Overpass API | Community data for modest, user-triggered searches |
-| Place Search | Nominatim | Resolves a town or area before the Overpass query |
+| Lead Discovery | OpenStreetMap / Overpass API; Overture Maps | User-triggered searches with selectable data providers |
+| Place Search | Nominatim | Resolves locations and county boundaries for OSM/Overture searches |
 | Website Analysis | Requests + BeautifulSoup | Bounded HTTP fetches and lightweight HTML signals |
 | AI Engine | Groq API | Configurable model |
 | Scoring | Custom weighted algorithm | Transparent, tweakable |
@@ -40,7 +40,7 @@ cd "C:\path\to\LeadHunter\leadhunter"
 py --version
 ```
 
-Use Python 3.10 or later. Create and activate a virtual environment, then install the packages:
+Use Python 3.10 or later. Overture Maps search requires Python 3.11 or later; OpenStreetMap and file uploads are available on Python 3.10. Create and activate a virtual environment, then install the packages:
 
 ```powershell
 py -3 -m venv .venv
@@ -77,7 +77,7 @@ streamlit run app.py
 
 Open `http://localhost:8501` in your browser. The app uses a muted grey/aqua dashboard theme.
 
-Online discovery supports county-wide searches in any of Kenya's 47 counties, or a 1–10 km radius around a town or other geocoded place. The result limit is configurable up to 250 per search; it is a cap, not a completeness guarantee. Searches are cached in the running app for 24 hours. OpenStreetMap coverage varies, and county-wide queries can time out or return partial coverage on shared public servers. Use modest, user-triggered searches. OpenStreetMap data requires attribution and is available under the ODbL; review the [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/), [Overpass usage guidance](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), and [OSM copyright and license terms](https://www.openstreetmap.org/copyright).
+Online discovery lets you select one provider per search: OpenStreetMap/Overpass or Overture Maps. Searches support county-wide areas in any of Kenya's 47 counties, or a 1–10 km radius around a town or other geocoded place. Results are capped at 250 per search and cached in the running app for 24 hours; caps do not guarantee completeness. Coverage varies, and shared services can time out or return partial results. Use modest, user-triggered searches. OpenStreetMap data requires attribution and is available under the ODbL; review the [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/), [Overpass usage guidance](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), and [OSM copyright and license terms](https://www.openstreetmap.org/copyright). Overture includes multiple upstream sources with potentially different attribution and license conditions; review its [attribution guidance](https://docs.overturemaps.org/attribution/) before retaining, exporting, or redistributing results.
 
 ---
 
@@ -87,21 +87,23 @@ Online discovery supports county-wide searches in any of Kenya's 47 counties, or
 
 The first dashboard step provides these input options:
 
-- **Search online** by category (including all mapped businesses) and county, or around a town, using OpenStreetMap/Overpass
+- **Search online** by category and county or around a town, selecting either OpenStreetMap/Overpass or Overture Maps for each search
 - **Preview Google Places** results temporarily with a Google Maps Platform API key; these are not added to saved leads
-- **Upload a CSV/Excel file** with business names, websites, phone numbers, emails, categories, and locations
+- **Upload CSV, Excel, or Parquet** with business names, websites, phone numbers, emails, categories, and locations; Foursquare OS Places exports are mapped from common field names
 - **Use the built-in sample data** to test the system first
 - **Add a business manually** in the dashboard
 
-County-wide search uses Nominatim to resolve a county boundary, then queries Overpass for matching mapped objects within it. Town search uses Nominatim to resolve the place and queries a 1–10 km radius. Categories cover a range of mapped shops, offices, crafts, healthcare, amenities, tourism, and professional services; "all businesses" combines these supported OpenStreetMap tags, not every operating business. Each search can return at most 250 records. Results include source name, OSM object ID, source URL, county when known, and retrieval timestamp. Identical searches are cached for 24 hours in the running app. Public OSM data is incomplete and county-wide queries may time out. The unchanged Overpass response and uploaded files are saved under `data/raw/`.
+County-wide and town searches use Nominatim to resolve a boundary or center. OpenStreetMap queries Overpass; Overture searches the Places theme within the bounding box and applies the selected category and radius filters. Results are capped at 250. Coverage and category taxonomies differ by provider, so some searches may return no results even when businesses exist. Overture results retain source metadata in the raw discovery snapshot; upstream attribution and license requirements can vary. Identical online searches are cached for 24 hours in the running app. Raw provider responses and uploaded files are saved under `data/raw/`.
 
-Records distinguish **discovered** (returned by a source), **unverified** (business details have not been independently confirmed), **conflicting** (comparable fields disagree across matching records from different sources), and **unavailable** (a supplied website could not be reached). A successful website fetch verifies only that a public HTML page responded; it does not verify the business identity or its ownership of that site. OSM is the current online discovery source; CSV/Excel and manual entry are additional input methods, not independently verified providers.
+Foursquare OS Places is currently supplied through its Places Portal/catalog workflow rather than a live text-search API. Export a filtered result set from your Foursquare portal query as CSV or Parquet, then upload it; LeadHunter maps common fields such as `fsq_place_id`, `name`, `fsq_category_labels`, `locality`, `tel`, and `website`. Foursquare OS Places is licensed under Apache 2.0; check the current portal terms and include the required license notice when redistributing data.
 
-The CSV should have these columns (minimum):
+Records distinguish **discovered** (returned by a source), **unverified** (business details have not been independently confirmed), **conflicting** (comparable fields disagree across matching records from different sources), and **unavailable** (a supplied website could not be reached). A successful website fetch verifies only that a public HTML page responded; it does not verify the business identity or its ownership of that site. Online search results come from the selected provider; file uploads and manual entry are additional input methods, not independently verified providers.
+
+Generic CSV/Excel/Parquet files should have these columns:
 - `business_name`
-- `website` (URL)
 - `category` (e.g., school, clinic, restaurant)
 - `location` (city/area)
+- `website` (optional URL; leave blank if unknown)
 - `phone` (optional)
 - `email` (optional)
 
@@ -150,7 +152,8 @@ leadhunter/
 │   ├── config.py           # Environment-based configuration
 │   ├── data_platform.py    # SQLite/PostgreSQL pipeline storage and validation
 │   ├── kenya.py            # Reference list of Kenya's 47 counties
-│   ├── osm_discovery.py    # Nominatim and Overpass discovery
+│   ├── osm_discovery.py    # Nominatim and Overpass discovery/geocoding
+│   ├── overture_discovery.py # Overture Maps Places search
 │   ├── google_places_preview.py # Temporary, non-persistent Google Places preview
 │   ├── website_analyzer.py # Bounded website checks and Groq analysis
 │   ├── scoring.py          # Explainable lead scores

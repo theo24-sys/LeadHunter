@@ -8,6 +8,7 @@ import pandas as pd
 from modules.data_platform import (
     DataPlatform,
     _PostgresConnection,
+    normalize_dataframe,
     normalize_url,
     validate_row,
 )
@@ -118,6 +119,47 @@ class DataPlatformTests(unittest.TestCase):
             self.assertEqual(report["rejected"], 1)
             self.assertEqual(report["accepted"], 0)
             self.assertIn("missing_business_name", details["rejections"][0]["reason"])
+
+    def test_foursquare_export_fields_are_normalized(self):
+        frame = normalize_dataframe(pd.DataFrame([{
+            "fsq_place_id": "fsq-123",
+            "name": "Example Cafe",
+            "fsq_category_labels": ["Food", "Cafe"],
+            "address": "1 Main Street",
+            "locality": "Nanyuki",
+            "region": "Laikipia",
+            "country": "KE",
+            "tel": "+254 700 123 456",
+        }]))
+
+        row = frame.iloc[0]
+        self.assertEqual(row["business_name"], "Example Cafe")
+        self.assertEqual(row["category"], "Food, Cafe")
+        self.assertEqual(row["location"], "1 Main Street, Nanyuki, Laikipia, KE")
+        self.assertEqual(row["website"], "")
+        self.assertEqual(row["phone"], "+254700123456")
+        self.assertEqual(row["source_id"], "fsq-123")
+        self.assertEqual(row["source_name"], "Foursquare OS Places")
+        self.assertIn("foursquare.com", row["source_url"])
+
+    def test_imports_foursquare_parquet_extract(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            project_dir = Path(temp_dir)
+            platform = DataPlatform(project_dir, database_url="")
+            source = project_dir / "fsq_extract.parquet"
+            pd.DataFrame([{
+                "fsq_place_id": "fsq-123",
+                "name": "Example Cafe",
+                "fsq_category_labels": ["Food", "Cafe"],
+                "locality": "Nanyuki",
+                "country": "KE",
+            }]).to_parquet(source, index=False)
+
+            report = platform.import_file(source)
+
+            self.assertEqual(report["accepted"], 1)
+            self.assertEqual(report["valid_records"][0]["source_name"], "Foursquare OS Places")
+            self.assertEqual(report["valid_records"][0]["source_id"], "fsq-123")
 
     def test_url_normalization(self):
         self.assertEqual(normalize_url("https://www.Example.com/page/"), "example.com/page")
