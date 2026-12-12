@@ -1305,6 +1305,7 @@ elif st.session_state.current_step == 4:
                             ui.card(
                                 title="WhatsApp draft",
                                 description="Review and edit before sending",
+                                key=f"whatsapp-draft-card-{lead_key}",
                             )
                             st.text_area(
                                 "WhatsApp message",
@@ -1316,6 +1317,7 @@ elif st.session_state.current_step == 4:
                             ui.card(
                                 title="Email draft",
                                 description="Review and edit before sending",
+                                key=f"email-draft-card-{lead_key}",
                             )
                             st.text_input(
                                 "Subject",
