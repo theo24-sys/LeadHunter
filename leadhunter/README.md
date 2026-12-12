@@ -6,7 +6,7 @@ LeadHunter is a Streamlit app for discovering businesses across Kenya, reviewing
 
 ## What It Does
 
-1. **Discovers businesses** with user-triggered OpenStreetMap/Overpass searches, or accepts CSV/Excel and manual entries.
+1. **Discovers businesses** with user-triggered OpenStreetMap/Overpass searches, offers an optional temporary Google Places preview, and accepts CSV/Excel and manual entries.
 2. **Validates and normalizes imports**, tracks accepted/rejected/duplicate rows, and stores raw inputs locally.
 3. **Checks public websites** using bounded HTTP requests and extracts factual signals.
 4. **Uses Groq AI** only to explain observed website evidence and suggest configured services; deterministic page signals drive the explainable score.
@@ -67,6 +67,8 @@ Set `GROQ_API_KEY` to a new key from the [Groq Console](https://console.groq.com
 
 Leave `DATABASE_URL` blank for local SQLite. Optional Supabase setup is described below. `OSM_CONTACT_EMAIL` is recommended for identifying Nominatim requests; online OSM discovery itself does not require an API key.
 
+For a temporary Google Places search preview, set `GOOGLE_MAPS_DEMO_API_KEY` in `.env` to a [Google Maps Demo Key](https://developers.google.com/maps/billing-and-pricing/demo-key-setup). It does not require billing information and currently allows 100 requests per day, but it is for testing/prototyping only. The preview is capped at 20 results and is not saved, scored, imported, or exported. Follow [Google Places policies](https://developers.google.com/maps/documentation/places/web-service/policies); use OpenStreetMap for saved LeadHunter records.
+
 Run the app from the project folder:
 
 ```powershell
@@ -86,6 +88,7 @@ Online discovery supports county-wide searches in any of Kenya's 47 counties, or
 The first dashboard step provides these input options:
 
 - **Search online** by category (including all mapped businesses) and county, or around a town, using OpenStreetMap/Overpass
+- **Preview Google Places** results temporarily with a Google Maps Demo Key; these are not added to saved leads
 - **Upload a CSV/Excel file** with business names, websites, phone numbers, emails, categories, and locations
 - **Use the built-in sample data** to test the system first
 - **Add a business manually** in the dashboard
@@ -148,6 +151,7 @@ leadhunter/
 │   ├── data_platform.py    # SQLite/PostgreSQL pipeline storage and validation
 │   ├── kenya.py            # Reference list of Kenya's 47 counties
 │   ├── osm_discovery.py    # Nominatim and Overpass discovery
+│   ├── google_places_preview.py # Temporary, non-persistent Google Places preview
 │   ├── website_analyzer.py # Bounded website checks and Groq analysis
 │   ├── scoring.py          # Explainable lead scores
 │   ├── outreach.py         # Outreach message drafts

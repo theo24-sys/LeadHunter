@@ -21,6 +21,7 @@ from modules.config import (
     OSM_CONTACT_EMAIL,
     NOMINATIM_URL,
     OVERPASS_URL,
+    GOOGLE_MAPS_DEMO_API_KEY,
 )
 from modules.lead_finder import create_sample_leads
 from modules.website_analyzer import analyze_all_leads
@@ -38,6 +39,10 @@ from modules.osm_discovery import (
     CATEGORY_TAGS,
     OSMDiscoveryClient,
     OSMDiscoveryError,
+)
+from modules.google_places_preview import (
+    GooglePlacesPreviewClient,
+    GooglePlacesPreviewError,
 )
 from modules.kenya import KENYAN_COUNTIES
 
@@ -557,137 +562,206 @@ if st.session_state.current_step == 1:
     with tab_search:
         with st.container(border=True):
             st.caption(
-                "Discover mapped businesses across Kenya by industry and location."
+                "Search businesses by industry and location. OpenStreetMap results can be "
+                "added to your leads; Google Places is a temporary preview only."
             )
-            with st.expander("Data coverage & OpenStreetMap notes"):
-                st.caption(
-                    "Coverage varies by region. County-wide results are capped at 250 "
-                    "and are not an exhaustive census; shared public servers may time out."
-                )
-                st.caption(
-                    "Map data © [OpenStreetMap contributors]"
-                    "(https://www.openstreetmap.org/copyright), available under the ODbL."
-                )
+            discovery_source = st.radio(
+                "Search provider",
+                ["OpenStreetMap", "Google Maps Demo preview"],
+                horizontal=True,
+            )
+            google_preview = discovery_source == "Google Maps Demo preview"
 
-            scope_col, append_col = st.columns([1, 1])
-            with scope_col:
-                search_mode = st.radio(
-                    "Search scope",
-                    ["County-wide", "Around a town"],
-                    horizontal=True,
+            if google_preview:
+                st.caption(
+                    "Preview results are not saved, scored, imported, or exported. "
+                    "A Google Maps Demo Key allows up to 100 requests per day for testing; "
+                    "Google Maps attribution is shown with the results."
                 )
-            with append_col:
-                append_discovered = st.checkbox(
-                    "Add results to current lead list",
-                    value=True,
-                )
+            else:
+                with st.expander("Data coverage & OpenStreetMap notes"):
+                    st.caption(
+                        "Coverage varies by region. County-wide results are capped at 250 "
+                        "and are not an exhaustive census; shared public servers may time out."
+                    )
+                    st.caption(
+                        "Map data © [OpenStreetMap contributors]"
+                        "(https://www.openstreetmap.org/copyright), available under the ODbL."
+                    )
 
-            with st.form("osm_search"):
+            if google_preview:
+                st.caption(
+                    "Google Places content must not be copied into saved lead records or "
+                    "exports. Use the preview only under Google's current terms."
+                )
+            else:
+                scope_col, append_col = st.columns([1, 1])
+                with scope_col:
+                    search_mode = st.radio(
+                        "Search scope",
+                        ["County-wide", "Around a town"],
+                        horizontal=True,
+                    )
+                with append_col:
+                    append_discovered = st.checkbox(
+                        "Add results to current lead list",
+                        value=True,
+                    )
+
+            with st.form("online_search"):
                 search_category = st.selectbox(
                     "Industry",
                     options=[ALL_BUSINESSES_CATEGORY, *sorted(CATEGORY_TAGS)],
                     format_func=lambda value: value.title(),
                 )
-                if search_mode == "County-wide":
-                    search_county = st.selectbox("County", KENYAN_COUNTIES)
+                if google_preview:
+                    search_location = st.text_input(
+                        "Town, area, or county",
+                        placeholder="e.g., Nakuru",
+                        help="The selected industry and Kenya are added to your search.",
+                    )
                     result_limit = st.number_input(
-                        "Maximum results for this county",
+                        "Maximum preview results",
                         min_value=1,
-                        max_value=250,
-                        value=100,
-                        help=(
-                            "A safety cap for one county search. Results may be incomplete; "
-                            "narrow the industry to improve coverage."
-                        ),
+                        max_value=20,
+                        value=10,
                     )
                 else:
-                    search_location = st.text_input(
-                        "Town or area",
-                        placeholder="e.g., Naivasha, Nakuru County",
-                        help="Include the county and Kenya when a place name may be ambiguous.",
-                    )
-                    radius_km = st.slider(
-                        "Search radius (km)",
-                        min_value=1,
-                        max_value=10,
-                        value=5,
-                    )
-                    result_limit = st.number_input(
-                        "Maximum businesses to load",
-                        min_value=1,
-                        max_value=50,
-                        value=25,
-                    )
+                    if search_mode == "County-wide":
+                        search_county = st.selectbox("County", KENYAN_COUNTIES)
+                        result_limit = st.number_input(
+                            "Maximum results for this county",
+                            min_value=1,
+                            max_value=250,
+                            value=100,
+                            help=(
+                                "A safety cap for one county search. Results may be incomplete; "
+                                "narrow the industry to improve coverage."
+                            ),
+                        )
+                    else:
+                        search_location = st.text_input(
+                            "Town or area",
+                            placeholder="e.g., Naivasha, Nakuru County",
+                            help="Include the county and Kenya when a place name may be ambiguous.",
+                        )
+                        radius_km = st.slider(
+                            "Search radius (km)",
+                            min_value=1,
+                            max_value=10,
+                            value=5,
+                        )
+                        result_limit = st.number_input(
+                            "Maximum businesses to load",
+                            min_value=1,
+                            max_value=50,
+                            value=25,
+                        )
                 search_submitted = st.form_submit_button(
-                    "Search OpenStreetMap",
+                    "Preview Google Places" if google_preview else "Search OpenStreetMap",
                     type="primary",
                     icon=":material/search:",
                 )
 
             if search_submitted:
                 try:
-                    search_area = (
-                        f"{search_county} County, Kenya"
-                        if search_mode == "County-wide"
-                        else search_location
-                    )
-                    with st.spinner(f"Searching OpenStreetMap for {search_area}..."):
-                        if search_mode == "County-wide":
-                            discovered_df, raw_response, resolved_location = search_osm_county_cached(
-                                search_category,
-                                search_county,
-                                int(result_limit),
-                                OSM_CONTACT_EMAIL,
-                                NOMINATIM_URL,
-                                OVERPASS_URL,
+                    if google_preview:
+                        search_area = search_location.strip()
+                        if not search_area:
+                            raise ValueError("Enter a town, area, or county.")
+                        category_query = (
+                            "businesses"
+                            if search_category == ALL_BUSINESSES_CATEGORY
+                            else search_category
+                        )
+                        query = f"{category_query} in {search_area}, Kenya"
+                        with st.spinner("Searching Google Places..."):
+                            places = GooglePlacesPreviewClient(
+                                GOOGLE_MAPS_DEMO_API_KEY
+                            ).search_text(query, int(result_limit))
+                        if places:
+                            st.caption("Google Maps")
+                            st.dataframe(
+                                pd.DataFrame(places),
+                                use_container_width=True,
+                                hide_index=True,
+                                column_config={
+                                    "Google Maps": st.column_config.LinkColumn(
+                                        "Google Maps",
+                                        display_text="Open",
+                                    ),
+                                },
                             )
                         else:
-                            discovered_df, raw_response, resolved_location = search_osm_cached(
-                                search_category,
-                                search_location,
-                                int(radius_km),
-                                int(result_limit),
-                                OSM_CONTACT_EMAIL,
-                                NOMINATIM_URL,
-                                OVERPASS_URL,
-                            )
-                        platform = DataPlatform(Path(__file__).parent)
-                        import_report = platform.import_dataframe(
-                            discovered_df,
-                            source_name=(
-                                f"openstreetmap_overpass: {search_category}, {resolved_location}"
-                            ),
-                            raw_payload=raw_response,
-                        )
-
-                    set_current_leads(
-                        import_report["valid_records"],
-                        append=append_discovered,
-                    )
-                    st.session_state.last_import_report = import_report
-
-                    report_col1, report_col2, report_col3, report_col4 = st.columns(4)
-                    report_col1.metric("Rows received", import_report["received"])
-                    report_col2.metric("Accepted", import_report["accepted"])
-                    report_col3.metric("Rejected", import_report["rejected"])
-                    report_col4.metric("Duplicates", import_report["duplicates"])
-                    if st.session_state.leads_df.empty:
-                        st.info(f"No named businesses found in {resolved_location}.")
+                            st.info("No places matched that search.")
                     else:
-                        st.success(
-                            f"Current list: {len(st.session_state.leads_df)} records. "
-                            f"Latest search area: {resolved_location}."
+                        search_area = (
+                            f"{search_county} County, Kenya"
+                            if search_mode == "County-wide"
+                            else search_location
                         )
-                        st.caption(
-                            "Records are source-discovered, not independently verified. "
-                            "Missing fields remain unknown."
+                        with st.spinner(f"Searching OpenStreetMap for {search_area}..."):
+                            if search_mode == "County-wide":
+                                discovered_df, raw_response, resolved_location = search_osm_county_cached(
+                                    search_category,
+                                    search_county,
+                                    int(result_limit),
+                                    OSM_CONTACT_EMAIL,
+                                    NOMINATIM_URL,
+                                    OVERPASS_URL,
+                                )
+                            else:
+                                discovered_df, raw_response, resolved_location = search_osm_cached(
+                                    search_category,
+                                    search_location,
+                                    int(radius_km),
+                                    int(result_limit),
+                                    OSM_CONTACT_EMAIL,
+                                    NOMINATIM_URL,
+                                    OVERPASS_URL,
+                                )
+                            platform = DataPlatform(Path(__file__).parent)
+                            import_report = platform.import_dataframe(
+                                discovered_df,
+                                source_name=(
+                                    f"openstreetmap_overpass: {search_category}, {resolved_location}"
+                                ),
+                                raw_payload=raw_response,
+                            )
+
+                        set_current_leads(
+                            import_report["valid_records"],
+                            append=append_discovered,
                         )
-                        st.dataframe(
-                            st.session_state.leads_df,
-                            use_container_width=True,
-                            hide_index=True,
-                        )
-                except (OSMDiscoveryError, ValueError, OSError) as e:
+                        st.session_state.last_import_report = import_report
+
+                        report_col1, report_col2, report_col3, report_col4 = st.columns(4)
+                        report_col1.metric("Rows received", import_report["received"])
+                        report_col2.metric("Accepted", import_report["accepted"])
+                        report_col3.metric("Rejected", import_report["rejected"])
+                        report_col4.metric("Duplicates", import_report["duplicates"])
+                        if st.session_state.leads_df.empty:
+                            st.info(f"No named businesses found in {resolved_location}.")
+                        else:
+                            st.success(
+                                f"Current list: {len(st.session_state.leads_df)} records. "
+                                f"Latest search area: {resolved_location}."
+                            )
+                            st.caption(
+                                "Records are source-discovered, not independently verified. "
+                                "Missing fields remain unknown."
+                            )
+                            st.dataframe(
+                                st.session_state.leads_df,
+                                use_container_width=True,
+                                hide_index=True,
+                            )
+                except (
+                    GooglePlacesPreviewError,
+                    OSMDiscoveryError,
+                    ValueError,
+                    OSError,
+                ) as e:
                     st.error(f"Online search failed: {e}")
 
     with tab_upload:

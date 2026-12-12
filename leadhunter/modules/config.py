@@ -48,6 +48,7 @@ GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 OSM_CONTACT_EMAIL = _get_setting("OSM_CONTACT_EMAIL")
 NOMINATIM_URL = _get_setting("NOMINATIM_URL", "https://nominatim.openstreetmap.org/search")
 OVERPASS_URL = _get_setting("OVERPASS_URL", "https://overpass-api.de/api/interpreter")
+GOOGLE_MAPS_DEMO_API_KEY = _get_setting("GOOGLE_MAPS_DEMO_API_KEY")
 
 # ── Your Business Info (used in outreach messages) ───────────────────
 DEFAULT_YOUR_SERVICES = "Website Redesign,AI Chatbot,Online Booking"
