@@ -6,6 +6,16 @@ based on detected gaps and weighted criteria.
 from .config import SCORING_WEIGHTS
 
 
+WEBSITE_SIGNALS = (
+    "missing_viewport_metadata",
+    "no_ssl",
+    "no_booking",
+    "no_chatbot",
+    "no_social_media",
+    "no_contact_form",
+)
+
+
 def score_lead(analysis: dict, has_contact_info: bool = False) -> dict:
     """
     Calculate a 0–100 score for a lead based on detected gaps.
@@ -19,15 +29,31 @@ def score_lead(analysis: dict, has_contact_info: bool = False) -> dict:
     """
     if not analysis:
         return {
-            "score": 0,
+            "score": None,
             "breakdown": {},
-            "max_score": sum(SCORING_WEIGHTS.values()),
+            "max_score": 0,
             "recommendation": "Unable to analyze — no data available.",
             "urgency": "unknown",
         }
 
+    website_status = analysis.get("website_verification_status")
+    if website_status in ("unverified", "unavailable"):
+        return {
+            "score": None,
+            "breakdown": {},
+            "max_score": 0,
+            "recommendation": analysis.get(
+                "key_gaps_summary",
+                "Website signals unavailable.",
+            ),
+            "urgency": "unknown",
+            "has_contact_info": has_contact_info,
+        }
+
     breakdown = {}
-    total_possible = sum(SCORING_WEIGHTS.values())
+    no_website = analysis.get("no_website", False)
+    applicable_signals = ("no_website",) if no_website else WEBSITE_SIGNALS
+    total_possible = sum(SCORING_WEIGHTS[key] for key in applicable_signals)
     points_earned = 0
 
     # Check each gap signal
@@ -45,7 +71,8 @@ def score_lead(analysis: dict, has_contact_info: bool = False) -> dict:
 
     for signal_key, breakdown_key in gap_signals:
         weight = SCORING_WEIGHTS.get(signal_key, 0)
-        has_gap = analysis.get(signal_key, False)
+        applicable = signal_key in applicable_signals
+        has_gap = applicable and bool(analysis.get(signal_key, False))
 
         if has_gap:
             points_earned += weight
@@ -53,29 +80,10 @@ def score_lead(analysis: dict, has_contact_info: bool = False) -> dict:
         breakdown[breakdown_key] = {
             "gap_found": has_gap,
             "points": weight if has_gap else 0,
-            "max_points": weight,
+            "max_points": weight if applicable else 0,
         }
 
-    # Calculate percentage score (0-100)
-    # We need to account for "no_website" case where website-based checks are N/A
-    no_website = analysis.get("no_website", False)
-
-    if no_website:
-        # If no website, we can't check website-specific things
-        # But "no_website" itself is the biggest signal
-        # Adjust: only score what's applicable
-        applicable_max = SCORING_WEIGHTS["no_website"] + SCORING_WEIGHTS["missing_vertical_features"]
-        applicable_earned = (
-            (SCORING_WEIGHTS["no_website"] if breakdown["no_website"]["gap_found"] else 0)
-            + (SCORING_WEIGHTS["missing_vertical_features"] if breakdown["missing_vertical_features"]["gap_found"] else 0)
-        )
-        if applicable_max > 0:
-            score = min(100, round((applicable_earned / applicable_max) * 100))
-        else:
-            score = 50
-    else:
-        # Standard scoring
-        score = min(100, round((points_earned / total_possible) * 100))
+    score = round((points_earned / total_possible) * 100) if total_possible else 0
 
     # Determine urgency level
     if score >= 80:

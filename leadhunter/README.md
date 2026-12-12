@@ -169,17 +169,14 @@ The configured scan-signal weights are:
 
 | Signal | Points | Weight |
 |--------|--------|--------|
-| Website absence (`no_website`) | +25 | Critical |
 | Missing viewport metadata | +15 | High |
 | No SSL / HTTP only | +10 | High |
 | Booking-related text not detected | +15 | High |
 | Chat-related text not detected | +10 | Medium |
-| Outdated design | +10 | Medium |
 | Social links not detected | +5 | Low |
 | Contact form not detected | +5 | Low |
-| Vertical-specific features not detected | +15 | High |
 
-Website absence is not inferred by the current analyzer: a missing URL remains unverified, and a failed fetch is unavailable, so neither is scored as proof of no website. The current analyzer does not produce an outdated-design or vertical-feature finding. "Not detected" signals describe the scanned page only; they do not prove the feature is absent from the business. Scores are deterministic and AI-generated text does not change them.
+Scores are normalized to 0–100 using only these six signals on a successfully scanned website. Signals the scanner does not currently detect are excluded from the denominator. A missing URL remains unverified, and a failed fetch is unavailable; either is shown as not scored rather than as a zero. "Not detected" signals describe the scanned page only; they do not prove the feature is absent from the business. Scores are deterministic and AI-generated text does not change them.
 
 **Urgency bands:**
 - **80–100**: Hot lead — immediate outreach

@@ -881,7 +881,8 @@ elif st.session_state.current_step == 3:
 
         total = len(scored)
         hot = sum(1 for l in scored if l.get("urgency") == "hot")
-        avg_score = sum(l.get("score", 0) for l in scored) / total if total > 0 else 0
+        scored_scores = [lead["score"] for lead in scored if lead.get("score") is not None]
+        avg_score = sum(scored_scores) / len(scored_scores) if scored_scores else None
         no_website_listed = sum(1 for lead in scored if not lead.get("website"))
         import_report = st.session_state.last_import_report or {}
         report_delta = (
@@ -913,8 +914,8 @@ elif st.session_state.current_step == 3:
         with metric_columns[3]:
             ui.metric_card(
                 "Average signal score",
-                f"{avg_score:.0f}/100",
-                description="Heuristic score from observed website signals",
+                f"{avg_score:.0f}/100" if avg_score is not None else "N/A",
+                description=f"Based on {len(scored_scores)} scannable websites",
             )
 
         st.caption(
@@ -953,13 +954,22 @@ elif st.session_state.current_step == 3:
 
         filtered = [
             l for l in scored
-            if l.get("score", 0) >= min_score
+            if (
+                (l.get("score") is not None and l["score"] >= min_score)
+                or (l.get("score") is None and min_score == 0)
+            )
             and l.get("urgency") in urgency_filter
             and l.get("category") in category_filter
             and (l.get("county") or "County not recorded") in county_filter
             and l.get("pipeline_status", "New") in pipeline_status_filter
         ]
-        filtered.sort(key=lambda x: x.get("score", 0), reverse=True)
+        filtered.sort(
+            key=lambda lead: (
+                lead.get("score") is not None,
+                lead.get("score") if lead.get("score") is not None else -1,
+            ),
+            reverse=True,
+        )
 
         if filtered:
             display_rows = []
@@ -970,7 +980,7 @@ elif st.session_state.current_step == 3:
                     "County": lead.get("county") or "Not recorded",
                     "Location": lead.get("location", ""),
                     "Pipeline stage": lead.get("pipeline_status", "New"),
-                    "Opportunity score": lead.get("score", 0),
+                    "Opportunity score": lead.get("score"),
                     "Website": lead.get("website", ""),
                     "Lead key": lead_identity(lead),
                 }
@@ -1132,7 +1142,10 @@ elif st.session_state.current_step == 4:
         st.caption("Select high-opportunity records, review the evidence, then edit every draft before use.")
 
         scored = st.session_state.scored_leads
-        scored.sort(key=lambda x: x.get("score", 0), reverse=True)
+        scored.sort(
+            key=lambda lead: lead.get("score") if lead.get("score") is not None else -1,
+            reverse=True,
+        )
         leads_by_identity = {lead_identity(lead): lead for lead in scored}
         if st.session_state.outreach_selection is None:
             st.session_state.outreach_selection = [
@@ -1151,7 +1164,8 @@ elif st.session_state.current_step == 4:
             options=list(leads_by_identity),
             format_func=lambda identity: (
                 f"{leads_by_identity[identity].get('business_name', 'Unknown')} "
-                f"(score {leads_by_identity[identity].get('score', 0)})"
+                f"(score "
+                f"{leads_by_identity[identity].get('score') if leads_by_identity[identity].get('score') is not None else 'not scored'})"
             ),
             key="outreach_selection",
         )
@@ -1206,7 +1220,9 @@ elif st.session_state.current_step == 4:
 
             for lead in scored:
                 if "whatsapp_message" in lead:
-                    with st.expander(f"{lead.get('business_name', 'Unknown')} (Score: {lead.get('score', 0)})"):
+                    score_label = lead.get("score")
+                    score_text = f"{score_label}/100" if score_label is not None else "not scored"
+                    with st.expander(f"{lead.get('business_name', 'Unknown')} (Score: {score_text})"):
                         if lead.get("key_gaps_summary"):
                             st.caption(f"Observed signals: {lead['key_gaps_summary']}")
                         whatsapp_col, email_col = st.columns(2)
@@ -1292,14 +1308,19 @@ elif st.session_state.current_step == 5:
         total = len(st.session_state.scored_leads)
         hot = sum(1 for l in st.session_state.scored_leads if l.get("urgency") == "hot")
         warm = sum(1 for l in st.session_state.scored_leads if l.get("urgency") == "warm")
-        avg = sum(l.get("score", 0) for l in st.session_state.scored_leads) / total if total > 0 else 0
+        export_scores = [
+            lead["score"]
+            for lead in st.session_state.scored_leads
+            if lead.get("score") is not None
+        ]
+        avg = sum(export_scores) / len(export_scores) if export_scores else None
 
         st.markdown(f"| Metric | Value |")
         st.markdown(f"|--------|-------|")
         st.markdown(f"| Total Leads | {total} |")
         st.markdown(f"| Hot Leads (80-100) | {hot} |")
         st.markdown(f"| Warm Leads (60-79) | {warm} |")
-        st.markdown(f"| Average Score | {avg:.1f} |")
+        st.markdown(f"| Average Score | {avg:.1f} |" if avg is not None else "| Average Score | N/A |")
         st.markdown(f"| Outreach Generated | {'Yes' if st.session_state.outreach_generated else 'No'} |")
 
         st.markdown("---")
