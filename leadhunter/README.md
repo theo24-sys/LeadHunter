@@ -63,7 +63,7 @@ Copy-Item .env.example .env
 notepad .env
 ```
 
-Set `GROQ_API_KEY` to a new key from the [Groq Console](https://console.groq.com/keys), and change `YOUR_SERVICES` to the services you actually offer. Keep `.env` private and never commit it. If a key has been shared or exposed, revoke it and create a replacement.
+Set `GROQ_API_KEY` to a new key from the [Groq Console](https://console.groq.com/keys), and configure `YOUR_NAME`, `YOUR_COMPANY`, `YOUR_PHONE`, `YOUR_EMAIL`, and `YOUR_SERVICES` for your sender identity and services. These details are appended to generated email signatures. Keep `.env` private and never commit it. If a key has been shared or exposed, revoke it and create a replacement.
 
 Leave `DATABASE_URL` blank for local SQLite. Optional Supabase setup is described below. `OSM_CONTACT_EMAIL` is recommended for identifying Nominatim requests; online OSM discovery itself does not require an API key.
 
@@ -128,7 +128,7 @@ Select leads and generate:
 - A **WhatsApp message** (short, conversational)
 - An **Email message** (professional, detailed)
 
-Drafts use the business details and analysis. Review and send them yourself; LeadHunter does not send messages.
+Drafts use the business details and analysis. Use **Open in mail app** to create an editable draft in your computer's default mail handler, then review and send it yourself. LeadHunter does not send messages. The recipient, subject, and current message edits are included in the `mailto:` link.
 
 ### 5. Export Results
 

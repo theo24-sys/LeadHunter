@@ -26,7 +26,7 @@ from modules.config import (
 from modules.lead_finder import create_sample_leads
 from modules.website_analyzer import analyze_all_leads
 from modules.scoring import score_all_leads
-from modules.outreach import generate_outreach_for_all
+from modules.outreach import build_mailto_uri, generate_outreach_for_all
 from modules.exporter import export_to_excel, export_to_csv
 from modules.data_platform import (
     PIPELINE_STATUSES,
@@ -1319,6 +1319,15 @@ elif st.session_state.current_step == 4:
                                 description="Review and edit before sending",
                                 key=f"email-draft-card-{lead_key}",
                             )
+                            st.caption(
+                                "Draft only. Open it in your default mail app to review and "
+                                "send; LeadHunter does not send it."
+                            )
+                            st.text_input(
+                                "To",
+                                value=lead.get("email", ""),
+                                key=f"recipient_{lead_key}",
+                            )
                             st.text_input(
                                 "Subject",
                                 value=lead.get("email_subject", ""),
@@ -1329,6 +1338,29 @@ elif st.session_state.current_step == 4:
                                 value=lead.get("email_message", ""),
                                 height=220,
                                 key=f"email_{lead_key}",
+                            )
+                            st.link_button(
+                                "Open in mail app",
+                                build_mailto_uri(
+                                    st.session_state.get(
+                                        f"recipient_{lead_key}",
+                                        lead.get("email", ""),
+                                    ),
+                                    st.session_state.get(
+                                        f"subject_{lead_key}",
+                                        lead.get("email_subject", ""),
+                                    ),
+                                    st.session_state.get(
+                                        f"email_{lead_key}",
+                                        lead.get("email_message", ""),
+                                    ),
+                                ),
+                                key=f"open-email-{lead_key}",
+                                icon=":material/mail:",
+                                help=(
+                                    "Opens an editable draft in the default mail handler. "
+                                    "You still need to review and send it."
+                                ),
                             )
                         st.caption(
                             f"Contact details (source-provided): "

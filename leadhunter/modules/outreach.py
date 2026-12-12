@@ -5,6 +5,7 @@ messages based on the lead analysis and detected gaps.
 
 from groq import Groq
 import json
+from urllib.parse import quote, urlencode
 
 from .config import (
     GROQ_API_KEY,
@@ -18,6 +19,20 @@ from .config import (
 )
 
 client = Groq(api_key=GROQ_API_KEY or "missing-groq-api-key")
+
+
+def build_mailto_uri(recipient: str, subject: str, body: str) -> str:
+    """Build a mailto link that opens an editable draft in the user's mail app."""
+    address = quote((recipient or "").strip(), safe="@+")
+    query = urlencode(
+        {
+            "subject": subject or "",
+            "body": body or "",
+        },
+        quote_via=quote,
+    )
+    return f"mailto:{address}?{query}"
+
 
 # ── WhatsApp Message Prompt ──────────────────────────────────────────
 
@@ -101,8 +116,8 @@ INSTRUCTIONS:
 - Do not claim prior clients or results unless that evidence is explicitly provided
 - Recommend a service only when the observed evidence supports it
 - End with a clear, low-friction next step
+- Do not write a sign-off or include sender contact details; the app appends the configured signature
 - Tone: {tone}
-- Include your contact info at the bottom
 
 Return ONLY the email text (including subject line as the first line, prefixed with "Subject: "). No labels, no markdown outside the email content, no explanation.
 """
@@ -226,6 +241,24 @@ def generate_outreach_messages(
             parts = email_content.split("\n", 1)
             subject_line = parts[0].replace("**Subject:**", "").strip().strip("*")
             email_body = parts[1].strip() if len(parts) > 1 else email_content
+
+        signature_lines = [
+            value.strip()
+            for value, placeholder in (
+                (YOUR_NAME, "Your Name"),
+                (YOUR_COMPANY, "Your Company"),
+            )
+            if value.strip() and value.strip().casefold() != placeholder.casefold()
+        ]
+        if YOUR_PHONE.strip() and YOUR_PHONE.strip() != "+254XXXXXXXXX":
+            signature_lines.append(f"Phone: {YOUR_PHONE.strip()}")
+        if YOUR_EMAIL.strip() and YOUR_EMAIL.strip().casefold() != "you@email.com":
+            signature_lines.append(f"Email: {YOUR_EMAIL.strip()}")
+        if signature_lines:
+            email_body = (
+                f"{email_body.rstrip()}\n\nBest regards,\n"
+                + "\n".join(signature_lines)
+            )
 
     except Exception as e:
         email_body = f"[Error generating email message: {str(e)[:100]}]"

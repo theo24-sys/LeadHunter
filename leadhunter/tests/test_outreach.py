@@ -2,7 +2,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from modules.outreach import generate_outreach_messages
+from modules.outreach import build_mailto_uri, generate_outreach_messages
+from urllib.parse import parse_qs, urlsplit
 
 
 class OutreachEvidenceTests(unittest.TestCase):
@@ -58,6 +59,46 @@ class OutreachEvidenceTests(unittest.TestCase):
                 "No contact form was detected on the scanned page.",
                 prompt,
             )
+
+    def test_email_appends_configured_sender_details_without_relying_on_ai(self):
+        with (
+            patch("modules.outreach.YOUR_NAME", "Amina Wanjiku"),
+            patch("modules.outreach.YOUR_COMPANY", "Nairobi Web Studio"),
+            patch("modules.outreach.YOUR_PHONE", "+254700123456"),
+            patch("modules.outreach.YOUR_EMAIL", "amina@example.com"),
+        ):
+            result = generate_outreach_messages(
+                "Example Business",
+                "clinic",
+                "Nairobi",
+                {"strengths": "A public page responded.", "recommended_services": []},
+            )
+
+        self.assertTrue(result["email_message"].endswith(
+            "Best regards,\n"
+            "Amina Wanjiku\n"
+            "Nairobi Web Studio\n"
+            "Phone: +254700123456\n"
+            "Email: amina@example.com"
+        ))
+
+    def test_mailto_link_encodes_recipient_subject_and_edited_body(self):
+        uri = build_mailto_uri(
+            "owner+sales@example.com",
+            "A question about your website",
+            "Hello,\n\nAre you available to talk?",
+        )
+        parsed = urlsplit(uri)
+
+        self.assertEqual(parsed.scheme, "mailto")
+        self.assertEqual(parsed.path, "owner+sales@example.com")
+        self.assertEqual(
+            parse_qs(parsed.query),
+            {
+                "subject": ["A question about your website"],
+                "body": ["Hello,\n\nAre you available to talk?"],
+            },
+        )
 
 
 if __name__ == "__main__":
